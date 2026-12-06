@@ -289,7 +289,7 @@ do
     -- (it crowded the line next to the sub tabs and was cut off there)
     local label = gui.label(frame.results, gui.font_size.medium)
     label:SetPoint('LEFT', clear_button, 'RIGHT', 14, 0)
-    label:SetPoint('RIGHT', aux.credit_label, 'LEFT', -16, 0)
+    label:SetPoint('RIGHT', aux.market_label, 'LEFT', -12, 0)
     label:SetJustifyH('LEFT')
     gui.text_color(label, aux.color.label.enabled)
     recipe_label = label

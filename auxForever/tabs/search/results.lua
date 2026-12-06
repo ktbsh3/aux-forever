@@ -248,6 +248,23 @@ do
         update_search(#searches)
     end
 
+    function M.reset_market()
+        live_search = nil
+        local current = current_search()
+        current.table:SetSelectedRecord()
+        current.table:Hide()
+        for _, search in ipairs(searches) do
+            search.table:Reset()
+            search.table:SetDatabase({}, {})
+        end
+        aux.wipe(searches)
+        local blank = new_collection()
+        blank.table, blank.mode = tables[1], NORMAL_MODE
+        blank.table:SetDatabase(blank.records, blank.folded)
+        searches[1], search_index = blank, 1
+        update_search(1)
+    end
+
     function previous_search()
         search_box:ClearFocus()
         update_search(search_index - 1)
@@ -1146,18 +1163,17 @@ do
         record.syncing = true
         search.table:SetDatabase()
         local key, old_id = record.item_search_key, record.auction_id
+        local visit = aux.market_visit()
         aux.coro_thread(function()
-            local updated, closed
+            local updated
+            local function closed() return aux.market_visit() ~= visit end
             local listener_id = aux.event_listener('ITEM_SEARCH_RESULTS_UPDATED', function(item_key)
                 if item_key and item_key.itemID == key.itemID then
                     updated = true
                 end
             end)
-            local close_id = aux.event_listener('AUCTION_HOUSE_CLOSED', function()
-                closed = true
-            end)
             local t0 = GetTime()
-            while not updated and not closed and GetTime() - t0 < 1.5 do
+            while not updated and not closed() and GetTime() - t0 < 1.5 do
                 -- the update may already have arrived before this started listening
                 local bucket = find_bucket(record)
                 if bucket and bucket.auctionID ~= old_id then
@@ -1167,17 +1183,17 @@ do
                 aux.coro_wait()
             end
             local timed_out
-            if not updated and not closed then
+            if not updated and not closed() then
                 -- the client no longer holds this item's results; ask for them again, once any
                 -- search running now has ended (it used to be stopped, so a search started right
                 -- after buying was cut off; found with the slow test auction house). The row stays
                 -- busy meanwhile, so it cannot be bought at the old auction ID.
                 t0 = GetTime()
-                while not closed and scan.is_scanning() and GetTime() - t0 < 30 do
+                while not closed() and scan.is_scanning() and GetTime() - t0 < 30 do
                     aux.coro_wait()
                 end
                 t0 = GetTime()
-                while not closed and not C_AuctionHouse.IsThrottledMessageSystemReady() do
+                while not closed() and not C_AuctionHouse.IsThrottledMessageSystemReady() do
                     if GetTime() - t0 >= scan.THROTTLE_TIMEOUT then
                         timed_out = true
                         aux.print(scan.THROTTLE_TEXT)
@@ -1185,18 +1201,18 @@ do
                     end
                     aux.coro_wait()
                 end
-                if not closed and not timed_out then
+                if not closed() and not timed_out then
                     C_AuctionHouse.SendSearchQuery(key, {{sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false}}, true)
                     t0 = GetTime()
-                    while not updated and not closed and GetTime() - t0 < 5 do
+                    while not updated and not closed() and GetTime() - t0 < 5 do
                         aux.coro_wait()
                     end
                 end
             end
             aux.kill_listener(listener_id)
-            aux.kill_listener(close_id)
             record.syncing = nil
-            if closed or timed_out then
+            if closed() then return end
+            if timed_out then
                 search.table:SetDatabase()
                 return
             end

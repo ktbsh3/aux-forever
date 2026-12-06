@@ -38,7 +38,7 @@ end
 function api.GetLatestPrice(item)
     local key = ready(item)
     if not key then return end
-    local price, age = history.latest(key)
+    local price, age = history.latest(key, 'faction')
     if price then
         return price, age
     end
@@ -49,7 +49,7 @@ end
 function api.GetUsualPrice(item)
     local key = ready(item)
     if not key then return end
-    local price, age = history.value_and_age(key)
+    local price, age = history.value_and_age(key, 'faction')
     if price then
         return price, age
     end

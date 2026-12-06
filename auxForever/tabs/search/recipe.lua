@@ -68,6 +68,7 @@ function M.search_recipe(recipe_id)
             tinsert(ids, part.item_id)
         end
     end
+    local visit = aux.market_visit()
     aux.coro_thread(function()
         -- item names load on demand: wait up to 2 seconds for any the client has not seen yet
         local names, t0 = {}, GetTime()
@@ -87,6 +88,7 @@ function M.search_recipe(recipe_id)
             if not missing or GetTime() - t0 > 2 then break end
             aux.coro_wait()
         end
+        if aux.market_visit() ~= visit then return end
         local found = {}
         for i = 1, #ids do
             if names[i] then tinsert(found, names[i]) end

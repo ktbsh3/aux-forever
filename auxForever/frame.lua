@@ -1013,3 +1013,76 @@ do
     gui.text_color(label, color.text.disabled)
     M.credit_label = label
 end
+
+do
+    local button = gui.button(frame, gui.font_size.small)
+    gui.set_size(button, 100, 22)
+    button:SetPoint('RIGHT', credit_label, 'LEFT', -12, 0)
+    button:SetText('Change market')
+    local label = gui.label(frame, gui.font_size.small)
+    label:SetPoint('RIGHT', button, 'LEFT', -8, 0)
+    gui.text_color(label, color.accent.background)
+    M.market_label = label
+
+    -- The overlay catches clicks outside the choice. Gamepad navigation stays inside
+    -- its DIALOG layer, using the same two buttons as mouse input.
+    local overlay = CreateFrame('Frame', nil, frame)
+    overlay:SetAllPoints(frame)
+    overlay:SetFrameStrata('DIALOG')
+    overlay:EnableMouse(true)
+    overlay:Hide()
+    local panel = CreateFrame('Frame', nil, overlay, 'BackdropTemplate')
+    gui.set_panel_style(panel)
+    gui.set_size(panel, 356, 126)
+    panel:SetPoint('CENTER')
+    local title = gui.label(panel, gui.font_size.large)
+    title:SetPoint('TOPLEFT', 16, -14)
+    local detail = gui.label(panel, gui.font_size.medium)
+    detail:SetPoint('TOPLEFT', title, 'BOTTOMLEFT', 0, -6)
+    detail:SetWidth(324)
+    detail:SetWordWrap(true)
+    detail:SetJustifyH('LEFT')
+    local session
+    local function choice(text, house, offset)
+        local b = gui.button(panel)
+        gui.set_size(b, 108, 24)
+        b:SetPoint('BOTTOMRIGHT', offset, 14)
+        b:SetText(text)
+        b:SetScript('OnClick', function()
+            local current = session
+            hide_market_prompt()
+            choose_market(house, current)
+        end)
+        return b
+    end
+    market_faction_button = choice('Faction', 'faction', -132)
+    market_blackwater_button = choice('Blackwater', 'blackwater', -16)
+
+    function update_market_label()
+        label:SetText(market == 'blackwater' and 'Blackwater' or faction_label())
+    end
+
+    function prompt_market(current)
+        session = current
+        title:SetText(current.house and 'Change market' or 'Which market is this?')
+        detail:SetText(current.house and 'Future scans and posting prices will use the market you choose.'
+            or 'Choose where to save prices from this auctioneer.')
+        overlay:Show()
+    end
+    function hide_market_prompt()
+        session = nil
+        overlay:Hide()
+    end
+    overlay:SetScript('OnHide', function()
+        if session and not session.house and session == market_visit() then
+            C_AuctionHouse.CloseAuctionHouse()
+        end
+        session = nil
+    end)
+    button:SetScript('OnClick', function()
+        local current = market_visit()
+        if current then prompt_market(current) end
+    end)
+    market_change_button = button
+    market_prompt = overlay
+end

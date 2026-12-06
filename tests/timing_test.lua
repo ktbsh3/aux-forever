@@ -1882,4 +1882,267 @@ return function(env)
 
     post_teardown(server, post)
   end)
+  try('Blackwater: a visit binds prices, posting memory, crafting and delayed scans', function()
+    local a, h = module('aux'), module('aux.core.history')
+    local tip, post, search = module('aux.core.tooltip'), module('aux.tabs.post'), module('aux.tabs.search')
+    local scan = module('aux.core.scan')
+    local server = new_server(env)
+    server.throttle = 0
+    local id = 997001
+    local key = id .. ':0'
+    server.items[id] = {name = 'Market Cloth', commodity = true, vendor = 1}
+    server.listings[id] = {{price = 65, quantity = 50}}
+    server:install()
+    local npc, group, side = 15677, nil, 'Horde'
+    rawset(G, 'UnitGUID', function(unit)
+      if unit == 'npc' and npc then return 'Creature-0-1-2-3-' .. npc .. '-ABCD' end
+      if unit == 'target' then error('the market must not depend on the target') end
+    end)
+    rawset(G, 'UnitFactionGroup', function(unit)
+      if unit == 'player' then return side end
+      return group
+    end)
+    local config = a.character_data.tooltip
+    local saved_settings = {}
+    for k, v in pairs(config) do saved_settings[k] = v end
+    config.daily, config.value, config.usually, config.merchant_sell = true, true, true, true
+    config.money_icons, config.inventory, config.crate = false, false, false
+    local function tooltip(item)
+      local lines = {}
+      tip.extend_tooltip({AddLine = function(_, text)
+        lines[#lines+1] = text:gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r',''):gsub('FONT_COLOR_CODE_CLOSE','')
+      end}, server:link(item or id), 1)
+      return table.concat(lines, '\n')
+    end
+    local function sample(price, age, house)
+      h.write_record(key, {day = h.today(), low = price, market = price, units = 25,
+        seen = time() - age, points = {}}, house)
+    end
+    local recipe = {reagents = {{item_id = id, count = 3}}}
+    env.fire('AUCTION_HOUSE_CLOSED')
+    sample(90, 5*3600, 'faction')
+    post.write_settings({duration=2, start_price=70, buyout_price=90, hidden=false}, key)
+    env.fire('AUCTION_HOUSE_SHOW')
+    check('Booty Bay recognized from the interacting NPC', a.market == 'blackwater' and a.market_label:GetText() == 'Blackwater')
+    check('Blackwater starts empty; faction data and its age still show',
+      tooltip():find('Blackwater\nNo price history\nHorde\nValue: 0%.90 %(100%%%)  5h') ~= nil)
+    check('Blackwater starts without remembered bid or buyout', post.read_settings(key).buyout_price == 0 and post.read_settings(key).start_price == 0)
+    post.write_settings({duration=3, start_price=10, buyout_price=18, hidden=true}, key)
+    sample(18, 12*60, 'blackwater')
+    local text = tooltip()
+    check('both groups in order with independent ages and a single vendor line',
+      text:find('Blackwater\nValue: 0%.18 %(100%%%)  12m\nToday: 0%.18 %(100%%%)\nHorde\nValue: 0%.90 %(100%%%)  5h') and select(2,text:gsub('Vendor:', '')) == 1)
+    check('Blackwater crafting and faction public APIs', search.recipe_usual_cost(recipe) == 54
+      and G.AuxForeverAPI.GetLatestPrice(id) == 90 and G.AuxForeverAPI.GetUsualPrice(id) == 90)
+    config.value, config.usually = false, false
+    check('Today alone groups prices without Value', tooltip():find('Blackwater\nToday:') and not tooltip():find('Value:'))
+    config.daily = false
+    check('no auction headers when both price lines are off', not tooltip():find('Blackwater') and tooltip():find('Vendor:'))
+    config.value, config.daily = true, true
+    h.store_for('faction').data[key] = nil
+    side = 'Alliance'
+    check('a missing Alliance history is explicit', tooltip():find('Alliance\nNo price history', 1, true))
+    h.store_for('blackwater').data[key] = nil
+    check('neither house has history', select(2, tooltip():gsub('No price history','')) == 2)
+    sample(90, 5*3600, 'faction')
+    side = 'Horde'
+    local old_visit = a.market_visit()
+    scan.start{type='list', queries={{item_keys={server:key(id)}}}}
+    check('old visit has a search awaiting an answer', scan.is_scanning() and server:pending() > 0)
+    a.market_change_button:Click()
+    a.market_faction_button:Click()
+    check('correction cancels the delayed read and changes the session', not scan.is_scanning()
+      and a.market_visit() ~= old_visit and h.latest(key) == 90 and h.latest(key,'blackwater') == nil)
+    check('faction prices intact and duration and visibility shared', post.read_settings(key).buyout_price == 90
+      and post.read_settings(key).start_price == 70 and post.read_settings(key).duration == 3 and post.read_settings(key).hidden)
+    a.choose_market('blackwater',old_visit)
+    check('a stale choice is ignored', a.market == 'faction')
+    local old_send = G.C_AuctionHouse.SendSearchQuery
+    local requests_at_correction = #server.requests
+    rawset(G.C_AuctionHouse, 'SendSearchQuery', function(...)
+      server.listings[id] = {{price = 65, quantity = 50}}
+      return old_send(...)
+    end)
+    server.listings[id] = {{price = 9, quantity = 50}}
+    scan.start{type='list', queries={{item_keys={server:key(id)}}}}
+    check('the replacement waits for the old same-item answer', #server.requests == requests_at_correction)
+    check('new search records only in its selected market', server:wait(function() return not scan.is_scanning() end,80)
+      and h.latest(key) == 65 and h.market_value(key) == 65 and h.latest(key,'blackwater') == nil)
+    rawset(G.C_AuctionHouse, 'SendSearchQuery', old_send)
+    env.fire('AUCTION_HOUSE_CLOSED')
+    env.fire('PLAYER_LOGIN')
+    env.fire('AUCTION_HOUSE_SHOW')
+    check('saved correction overrides Booty Bay recognition after login', a.market == 'faction' and not a.market_prompt:IsShown())
+    a.market_change_button:Click()
+    a.market_blackwater_button:Click()
+    check('Blackwater bid and buyout still remembered', post.read_settings(key).buyout_price == 18 and post.read_settings(key).start_price == 10)
+    env.fire('AUCTION_HOUSE_CLOSED')
+    check('closing restores faction tooltip and crafting', not tooltip():find('Horde') and not tooltip():find('Blackwater')
+      and search.recipe_usual_cost(recipe) == 195)
+    npc, group = 998765, nil
+    local auto = a.account_data.auto_full_scan
+    a.account_data.auto_full_scan = true
+    local auto_calls, at_market = 0, nil
+    rawset(a,'start_full_scan',function() auto_calls = auto_calls + 1; at_market = a.market end)
+    env.fire('AUCTION_HOUSE_SHOW')
+    check('unfamiliar NPC prompts before auto Full scan', a.market_prompt:IsShown() and auto_calls == 0)
+    a.market_blackwater_button:Click()
+    check('auto Full scan starts in chosen house', auto_calls == 1 and at_market == 'blackwater')
+    env.fire('AUCTION_HOUSE_CLOSED')
+    env.fire('AUCTION_HOUSE_SHOW')
+    check('stable unfamiliar NPC remembered', not a.market_prompt:IsShown() and a.market == 'blackwater')
+    env.fire('AUCTION_HOUSE_CLOSED')
+    npc = nil
+    env.fire('AUCTION_HOUSE_SHOW')
+    a.market_blackwater_button:Click()
+    env.fire('AUCTION_HOUSE_CLOSED')
+    env.fire('AUCTION_HOUSE_SHOW')
+    check('no stable ID asks again', a.market_prompt:IsShown())
+    env.fire('AUCTION_HOUSE_CLOSED')
+    group = side
+    env.fire('AUCTION_HOUSE_SHOW')
+    check('faction auctioneer recognized without target', a.market == 'faction' and not a.market_prompt:IsShown())
+    a.account_data.auto_full_scan = auto
+    rawset(a, 'start_full_scan', nil)
+    a.faction_data.auctioneers['15677'], a.faction_data.auctioneers['998765'] = nil, nil
+    for k,v in pairs(saved_settings) do config[k]=v end
+    rawset(G,'UnitFactionGroup',nil)
+    rawset(G,'UnitGUID',nil)
+    server:restore()
+  end)
+
+  try('Blackwater: Full scans and cleanup use their originating stores', function()
+    local a, h, scan = module('aux'), module('aux.core.history'), module('aux.core.scan')
+    local server = new_server(env)
+    local id = 997002
+    local key = id .. ':0'
+    server.items[id] = {name = 'Full Scan Cloth', commodity = true}
+    server:install()
+    rawset(G, 'UnitGUID', function(unit)
+      if unit == 'npc' then return 'Creature-0-1-2-3-15681-ABCD' end
+    end)
+    rawset(G.C_AuctionHouse, 'ReplicateItems', function() end)
+    rawset(G.C_AuctionHouse, 'GetNumReplicateItems', function() return 1 end)
+    local price = 21
+    rawset(G.C_AuctionHouse, 'GetReplicateItemInfo', function()
+      return 'Full Scan Cloth', 1, 25, 1, true, 1, nil, 0, 0, 25 * price, 0, false, nil, 'Seller', nil, 0, id, true
+    end)
+    rawset(G.C_AuctionHouse, 'GetReplicateItemLink', function() return server:link(id) end)
+    local function full_scan()
+      return scan.start{type = 'list', get_all = true, quiet = true, queries = {{blizzard_query = {}}}}
+    end
+    local prior_cooldown = a.account_data.replicate_time
+    local prior_scan = a.faction_data.last_full_scan
+    env.fire('AUCTION_HOUSE_SHOW')
+    full_scan()
+    env.fire('REPLICATE_ITEM_LIST_UPDATE')
+    check('finished Blackwater Full scan saves its price and own freshness',
+      server:wait(function() return not scan.is_scanning() end, 100) and h.latest(key) == 21
+      and h.latest(key, 'faction') == nil and a.faction_data.blackwater.last_full_scan > 0
+      and a.faction_data.last_full_scan == prior_scan)
+    local blackwater_scan = a.faction_data.blackwater.last_full_scan
+    full_scan()
+    a.market_change_button:Click()
+    a.market_faction_button:Click()
+    price = 79
+    env.fire('REPLICATE_ITEM_LIST_UPDATE')
+    server:ticks(35)
+    check('cancelled Full scan leaves both histories and freshness alone',
+      h.latest(key) == nil and h.latest(key, 'blackwater') == 21
+      and a.faction_data.blackwater.last_full_scan == blackwater_scan and a.faction_data.last_full_scan == prior_scan)
+    full_scan()
+    env.fire('REPLICATE_ITEM_LIST_UPDATE')
+    check('faction Full scan later saves its own price, including its independent daily low',
+      server:wait(function() return not scan.is_scanning() end, 100) and h.latest(key) == 79 and h.market_value(key) == 79)
+    local d = h.today()
+    h.write_record('997003:0', {day = d - 100, low = 50, points = {}}, 'blackwater')
+    h.record_view('997003:0', {80, 10}, 'faction')
+    local forgotten
+    aux.coro_thread(function() forgotten = h.forget_old_prices(d + 1, 'blackwater') end)
+    server:wait(function() return forgotten ~= nil end, 80)
+    check('background cleanup uses its own history even with the faction window open',
+      forgotten == 1 and h.latest('997003:0', 'blackwater') == nil and h.latest('997003:0') == 80)
+    a.account_data.replicate_time = prior_cooldown
+    a.faction_data.last_full_scan = prior_scan
+    a.faction_data.auctioneers['15681'] = nil
+    env.fire('AUCTION_HOUSE_CLOSED')
+    for _, api in ipairs{'ReplicateItems', 'GetNumReplicateItems', 'GetReplicateItemInfo', 'GetReplicateItemLink'} do
+      rawset(G.C_AuctionHouse, api, nil)
+    end
+    rawset(G, 'UnitGUID', nil)
+    env.fire('AUCTION_HOUSE_SHOW')
+    server:restore()
+  end)
+
+  try('Blackwater: Sniper searches local listings for faction resale', function()
+    local a, h, sniper = module('aux'), module('aux.core.history'), module('aux.tabs.sniper')
+    local server = new_server(env)
+    local function item(id, faction, blackwater, vendor)
+      local key = id .. ':0'
+      server.items[id] = {name='Cloth '..id, commodity=true, vendor=vendor or 1}
+      server.listings[id] = {{price=100, quantity=1}, {price=105, quantity=200}}
+      for house, price in pairs({faction=faction,blackwater=blackwater}) do
+        h.write_record(key,{day=h.today(),points={{day=h.today()-1,value=price,units=20},
+          {day=h.today()-2,value=price,units=20},{day=h.today()-3,value=price,units=20}}},house)
+      end
+    end
+    item(997011,1000,105)
+    server.items[997011].max_stack = 1
+    item(997012,105,1000)
+    item(997013,nil,105,500)
+    item(997014,1000,1000)
+    server:install()
+    local profit, percent = a.account_data.sniper_profit, a.account_data.sniper_percent
+    a.account_data.sniper_profit, a.account_data.sniper_percent = 1, 60
+    -- Read a faction price wall, then visit Blackwater within the 15-minute window.
+    server.listings[997011], server.listings[997012], server.listings[997013] = {}, {}, {}
+    env.fire('AUCTION_HOUSE_SHOW')
+    aux.set_tab(2)
+    sniper.start()
+    check('faction round verifies a candidate against its live price wall', server:wait(function() return sniper.round > 0 end,300))
+    sniper.stop()
+    env.fire('AUCTION_HOUSE_CLOSED')
+    rawset(G,'UnitGUID',function(unit) if unit=='npc' then return 'Creature-0-1-2-3-9858-ABCD' end end)
+    env.fire('AUCTION_HOUSE_SHOW')
+    for id=997011,997013 do server.listings[id]={{price=100,quantity=1},{price=105,quantity=200}} end
+    aux.set_tab(2)
+    sniper.start()
+    check('Blackwater round completes', server:wait(function() return sniper.round > 0 end,300))
+    sniper.stop()
+    local found = {}
+    for _,deal in ipairs(sniper.shown_deals()) do found[deal.item_id]=deal end
+    check('faction-only resale deal survives the low Blackwater wall through verification', found[997011] and found[997011].deal_reason=='usual')
+    check('deal attractive only for Blackwater resale is excluded', not found[997012])
+    check('no faction history still permits below-vendor deals', found[997013] and found[997013].deal_reason=='vendor')
+    check('a recent faction wall caps the Blackwater comparison', not found[997014])
+    check('Blackwater verification did not write the faction latest price', G.AuxForeverAPI.GetLatestPrice(997011)==1000)
+    if found[997011] then
+      local bar = module 'aux.gui.buy_bar'
+      sniper.listing:SetSelectedRecord(found[997011])
+      check('Blackwater deal opens the existing buy bar', server:wait(function()
+        return (bar.primary_label() or ''):find('^Buy 1 for') ~= nil
+      end, 100))
+      server:ticks(5)
+      bar.primary_button:Click()
+      check('Blackwater deal buys from live listings at the shown unit price',
+        server:wait(function() return #server.purchases > 0 end, 100)
+        and server.purchases[1].id == 997011 and server.purchases[1].total == 100)
+      sniper.listing:SetSelectedRecord()
+    end
+    local get_time = G.GetTime
+    rawset(G, 'GetTime', function() return get_time() + sniper.MARKET_MEMORY + 1 end)
+    sniper.start()
+    check('expired faction observation falls back to the usual price', server:wait(function()
+      for _, deal in ipairs(sniper.shown_deals()) do
+        if deal.item_id == 997014 and deal.deal_reason == 'usual' then return true end
+      end
+    end, 300))
+    sniper.stop()
+    rawset(G, 'GetTime', get_time)
+    env.fire('AUCTION_HOUSE_CLOSED')
+    rawset(G,'UnitGUID',nil)
+    env.fire('AUCTION_HOUSE_SHOW')
+    a.account_data.sniper_profit, a.account_data.sniper_percent = profit, percent
+    server:restore()
+  end)
 end

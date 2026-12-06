@@ -39,15 +39,18 @@ M.AGE_GREEN_HOURS = 9
 M.AGE_YELLOW_HOURS = 24
 M.AGE_ORANGE_HOURS = 48
 
-local value_cache = {}
+local stores = {}
+function store_for(market)
+	return stores[market or aux.market]
+end
+
+local function make_store(saved)
+	return {saved = saved, data = saved.history, values = {}, minimums = {}, retired = {}}
+end
 
 local function valid_timestamp(ts)
 	return type(ts) == 'number' and ts >= 1000000000 and ts <= 4102444800 and ts or nil
 end
-
--- the first day this faction's prices were kept by price key (0.8): gear prices from before it were
--- one price for every ending of an item, under "id:0" (see retire_plain)
-local price_keys_since
 
 -- Companion App read-only price table (AUX_COMPANION_DATA, from optional auxForever_AppData addon).
 -- Cached by table reference so Sniper lookups over 25,000 items stay O(1) with zero per-call allocations.
@@ -155,8 +158,8 @@ local function companion_enabled()
 end
 
 -- Plain-item lookup only ("id:0"); random-suffix gear ("4575:of the wolf") stays on local scans.
-local function companion_entry(item_key)
-	if not companion_enabled() or type(item_key) ~= 'string' then
+local function companion_entry(item_key, market)
+	if (market or aux.market) ~= 'faction' or not companion_enabled() or type(item_key) ~= 'string' then
 		return nil
 	end
 	local items, meta = resolve_companion()
@@ -214,12 +217,15 @@ function M.companion_mismatch()
 end
 
 function M.companion_fresh(now)
+	if aux.market == 'blackwater' then
+		return false
+	end
 	local st = companion_status(now)
 	return st ~= nil and st.fresh == true
 end
 
 function M.invalidate_cache()
-	value_cache = {}
+	for _, store in pairs(stores) do store.values = {} end
 	comp_cache_set = false
 	comp_cache_root = nil
 	comp_market = nil
@@ -228,12 +234,15 @@ function M.invalidate_cache()
 end
 
 function aux.event.PLAYER_LOGIN()
-	data = aux.faction_data.history
+	stores.faction = make_store(aux.faction_data)
+	stores.blackwater = make_store(aux.faction_data.blackwater)
 	aux.faction_data.price_keys_since = aux.faction_data.price_keys_since or today()
-	price_keys_since = aux.faction_data.price_keys_since
 	comp_cache_set = false
 	comp_cache_root = nil
-	aux.coro_thread(forget_old_prices)
+	aux.coro_thread(function()
+		forget_old_prices(nil, 'faction')
+		forget_old_prices(nil, 'blackwater')
+	end)
 end
 
 -- 0.8.2.1 (outside review 2026-11-10, R-10; Tyler, 2026-11-10: "Yes"): prices of items aux has not
@@ -269,12 +278,14 @@ end
 
 -- must run inside a coroutine (it pauses). now: today's day number (given by tests). Returns how
 -- many lines were forgotten, or nil when it already ran today.
-function M.forget_old_prices(now)
+function M.forget_old_prices(now, market)
+	local store = store_for(market)
+	local data = store and store.data
 	now = now or today()
-	if not data or aux.faction_data.history_trimmed == now then
+	if not data or store.saved.history_trimmed == now then
 		return
 	end
-	aux.faction_data.history_trimmed = now
+	store.saved.history_trimmed = now
 	-- the keys first, in one go: the walk below pauses, and a table must not gain keys (a scan
 	-- recording a new item) while it is walked
 	local keys, n = {}, 0
@@ -289,7 +300,8 @@ function M.forget_old_prices(now)
 		local seen = type(str) == 'string' and last_seen_day(str)
 		if seen and now - seen > FORGET_DAYS then
 			data[key] = nil
-			value_cache[key] = nil
+			store.values[key] = nil
+			store.minimums[key] = nil
 			forgotten = forgotten + 1
 		end
 		aux.coro_slice(i, 500)
@@ -299,7 +311,7 @@ end
 
 -- the price history is read once the saved variables load (PLAYER_LOGIN); before that every price is unknown
 function M.loaded()
-	return data ~= nil
+	return stores.faction ~= nil
 end
 
 -- days since 1 January 1970 of a calendar date (Howard Hinnant's days_from_civil). Calendar days,
@@ -371,11 +383,12 @@ local function unpack_record(str)
 	return record
 end
 
-function read_record(item_key)
+function read_record(item_key, market)
+	local data = store_for(market).data
 	local record = data[item_key] and unpack_record(data[item_key]) or new_record()
 	if record.day < today() then
 		push_record(record)
-		write_record(item_key, record)
+		write_record(item_key, record, market)
 	end
 	return record
 end
@@ -385,8 +398,9 @@ end
 -- price asked by item ID (AuxForeverAPI) or a plain link still found it, never updated again. The
 -- first time an item's ending gets a price, an "id:0" price with nothing newer than the update is
 -- removed. One kept since the update is a real plain item and stays.
-local retire_checked = {}
-local function retire_plain(item_key)
+local function retire_plain(item_key, store)
+	if not store.saved.price_keys_since then return end
+	local data, retire_checked = store.data, store.retired
 	local id, ending = strmatch(item_key, '^(%d+):(.+)$')
 	if not id or ending == '0' or retire_checked[id] then
 		return
@@ -399,18 +413,17 @@ local function retire_plain(item_key)
 	end
 	local old = unpack_record(str)
 	local last = (old.low or old.market) and old.day or (old.points and old.points[1] and old.points[1].day) or 0
-	if last < (price_keys_since or 0) then
+	if last < store.saved.price_keys_since then
 		data[plain] = nil
-		value_cache[plain] = nil
+		store.values[plain] = nil
 	end
 end
 
-function write_record(item_key, record)
-	data[item_key] = persistence.write(history_schema, record)
-	if value_cache[item_key] then
-		value_cache[item_key] = nil
-	end
-	retire_plain(item_key)
+function write_record(item_key, record, market)
+	local store = store_for(market)
+	store.data[item_key] = persistence.write(history_schema, record)
+	store.values[item_key] = nil
+	retire_plain(item_key, store)
 end
 
 -- the day's price for the record: its market price, else its lowest
@@ -433,38 +446,37 @@ end
 -- auxForever: a scan sees every auction, and aux unpacked and repacked the item's saved history for
 -- each one. Today's lowest price per item is kept in memory (one number per item seen today), so
 -- the saved text is only touched when a price is a new low for the day.
-local today_min, today_day = {}, 0
-
-local function today_min_table()
-	if today() ~= today_day then
-		today_min, today_day = {}, today()
+local function today_min_table(market)
+	local store = store_for(market)
+	if today() ~= store.day then
+		store.minimums, store.day = {}, today()
 	end
-	return today_min
+	return store.minimums
 end
 
-function M.process_auction(auction_record)
-	process_price(auction_record.price_key or auction_record.item_key, auction_record.buyout_price, auction_record.count)
+function M.process_auction(auction_record, market)
+	process_price(auction_record.price_key or auction_record.item_key, auction_record.buyout_price, auction_record.count, market)
 end
 
 -- the same from plain numbers: a price key, a buyout and how many it is for (0.8.2.1: the Full scan
 -- reads these without building an auction record)
-function M.process_price(key, buyout_price, count)
+function M.process_price(key, buyout_price, count, market)
 	local unit_buyout_price = ceil(buyout_price / count)
 	if unit_buyout_price <= 0 then
 		return
 	end
-	local mins = today_min_table()
+	local mins = today_min_table(market)
 	local known = mins[key]
 	if known and unit_buyout_price >= known then
 		return
 	end
-	local item_record = read_record(key)
+	local item_record = read_record(key, market)
 	if unit_buyout_price < (item_record.low or math.huge) then
 		item_record.low = unit_buyout_price
 		if not item_record.market then
 			item_record.seen = time()
 		end
-		write_record(key, item_record)
+		write_record(key, item_record, market)
 	end
 	mins[key] = item_record.low or unit_buyout_price
 end
@@ -509,19 +521,19 @@ end
 
 -- One complete view of an item (every auction of it): flat unit prices and counts as above. Sets
 -- today's market price and units (the latest complete view of the day wins) and today's lowest.
-function M.record_view(item_key, flat)
+function M.record_view(item_key, flat, house)
 	local market, units, lowest = market_price(flat)
 	if not market then
 		return
 	end
-	local record = read_record(item_key)
+	local record = read_record(item_key, house)
 	record.market, record.units = market, units
 	if lowest < (record.low or math.huge) then
 		record.low = lowest
 	end
 	record.seen = time()
-	write_record(item_key, record)
-	local mins = today_min_table()
+	write_record(item_key, record, house)
+	local mins = today_min_table(house)
 	mins[item_key] = record.low
 end
 
@@ -530,7 +542,7 @@ end
 -- hold (review H-006, finding 3): only add to views and write nothing yet; the scan writes the
 -- price with write_view once the item's last version is in, so a search stopped halfway through an
 -- item's versions does not replace today's price with part of them. Returns the price key.
-function M.record_view_of(records, views, hold)
+function M.record_view_of(records, views, hold, market)
 	local flat, key = {}, nil
 	for _, record in ipairs(records or empty) do
 		local units = record_units(record)
@@ -551,16 +563,16 @@ function M.record_view_of(records, views, hold)
 			flat = seen
 		end
 		if not hold then
-			record_view(key, flat)
+			record_view(key, flat, market)
 		end
 	end
 	return key
 end
 
 -- the view kept for a price key in a scan's views (see record_view_of)
-function M.write_view(views, key)
+function M.write_view(views, key, market)
 	if views and views[key] then
-		record_view(key, views[key])
+		record_view(key, views[key], market)
 	end
 end
 
@@ -586,10 +598,11 @@ local function compute_value(record)
 	return weighted_median(weighted_values)
 end
 
-local function cached(item_key)
+local function cached(item_key, market)
+	local value_cache = store_for(market).values
 	local entry = value_cache[item_key]
 	if not entry or entry.day ~= today() then
-		local record = read_record(item_key)
+		local record = read_record(item_key, market)
 		local seen = (record.low or record.market) and record.day or (record.points[1] and record.points[1].day)
 		-- the latest price: today's (market, else lowest) when seen today, else the newest past day's
 		local latest = day_price(record) or (record.points[1] and record.points[1].value)
@@ -614,9 +627,10 @@ local function cached(item_key)
 	return entry
 end
 
-local function companion_usual(item_key)
-	local row, meta = companion_entry(item_key)
-	local local_entry = data and data[item_key] and cached(item_key) or nil
+local function companion_usual(item_key, market)
+	local row, meta = companion_entry(item_key, market)
+	local store = store_for(market)
+	local local_entry = store and store.data[item_key] and cached(item_key, market) or nil
 	if not row then
 		if not local_entry then
 			return nil, 0, 0, nil
@@ -638,31 +652,31 @@ local function companion_usual(item_key)
 	return local_entry.value, local_entry.days, local_entry.complete, age
 end
 
-function M.value(item_key)
+function M.value(item_key, market)
 	-- auxForever: an item without any history needs no unpacking and no cache entry (the Sniper asks
 	-- about every item on the auction house)
-	local val = companion_usual(item_key)
+	local val = companion_usual(item_key, market)
 	return val
 end
 
 -- auxForever: the usual price and how many days of history it rests on, from the same cache (the
 -- Sniper used to unpack the saved history again just to count its days)
-function M.value_and_days(item_key)
-	local val, days = companion_usual(item_key)
+function M.value_and_days(item_key, market)
+	local val, days = companion_usual(item_key, market)
 	return val, days
 end
 
 -- auxForever (0.6): the usual price and how many past days of complete looks it rests on. The
 -- Sniper counts only those: Fading Echo's usual of 79s came from two 0.4 days that only kept the
 -- lowest asking price, while a complete look yesterday saw it at 1s (Tyler, build 5).
-function M.value_and_complete_days(item_key)
-	local val, _, complete = companion_usual(item_key)
+function M.value_and_complete_days(item_key, market)
+	local val, _, complete = companion_usual(item_key, market)
 	return val, complete
 end
 
 -- auxForever (0.5): the usual price and how many days ago aux last saw the item (0: today), or nil
-function M.value_and_age(item_key)
-	local val, _, _, age = companion_usual(item_key)
+function M.value_and_age(item_key, market)
+	local val, _, _, age = companion_usual(item_key, market)
 	if not val then
 		return
 	end
@@ -674,9 +688,10 @@ end
 -- that was (2nd return, preserved for AuxForeverAPI), and the exact age in seconds when known (3rd
 -- return, nil only for pre-0.10.0.1 local records not yet re-scanned). Tooltips and the recipe cost
 -- show this; the multi-day usual price (value) stays for finding deals.
-function M.latest(item_key)
-	local row, meta = companion_entry(item_key)
-	local local_entry = data and data[item_key] and cached(item_key) or nil
+function M.latest(item_key, market)
+	local row, meta = companion_entry(item_key, market)
+	local store = store_for(market)
+	local local_entry = store and store.data[item_key] and cached(item_key, market) or nil
 	if not row then
 		if not local_entry or not local_entry.latest then
 			return
@@ -778,9 +793,10 @@ function M.age_color(age, age_seconds)
 	return aux.color.red
 end
 
-function M.market_value(item_key)
-	local local_low = data and data[item_key] and read_record(item_key).low or nil
-	local row, meta = companion_entry(item_key)
+function M.market_value(item_key, market)
+	local store = store_for(market)
+	local local_low = store and store.data[item_key] and read_record(item_key, market).low or nil
+	local row, meta = companion_entry(item_key, market)
 	if row and meta.day == today() and type(row[2]) == 'number' and row[2] > 0 then
 		if local_low and local_low > 0 then
 			return min(local_low, row[2])
@@ -791,9 +807,10 @@ function M.market_value(item_key)
 end
 
 -- today's market price and the units it was worked out from, if a complete view was seen today
-function M.today_market(item_key)
-	local local_rec = data and data[item_key] and read_record(item_key) or nil
-	local row, meta = companion_entry(item_key)
+function M.today_market(item_key, market)
+	local store = store_for(market)
+	local local_rec = store and store.data[item_key] and read_record(item_key, market) or nil
+	local row, meta = companion_entry(item_key, market)
 	if local_rec and local_rec.market then
 		local scanned_at = valid_timestamp(local_rec.seen)
 		if not row or (scanned_at and scanned_at > meta.updated) then
@@ -823,8 +840,8 @@ end
 -- auxForever (0.5): the Full scan's auctions arrive in no item order. A collector gathers unit
 -- prices and counts per item in flat number arrays while the scan runs; finish records each item
 -- once (yielding every few hundred items) and drops everything.
-function M.new_collector()
-	return { items = {}, count = 0, partial = {} }
+function M.new_collector(market)
+	return { items = {}, count = 0, partial = {}, market = market or aux.market }
 end
 
 function M.collect(collector, record)
@@ -856,7 +873,7 @@ function M.finish_collector(collector, each)
 			if each then
 				each(key, flat)
 			end
-			record_view(key, flat)
+			record_view(key, flat, collector.market)
 		end
 		done = done + 1
 		-- by the clock (0.8.2.1, R-07): 200 items a frame made single long frames at the end of a
@@ -869,8 +886,9 @@ end
 -- auxForever (0.5): /aux price <item>. What aux keeps for an item, in plain words, so a price that
 -- looks wrong can be checked against what was recorded (Tyler, build 1). money_text formats copper.
 function M.report(item_key, money_text)
+	local store = store_for()
 	local comp_row, comp_info = companion_entry(item_key)
-	local has_local = data and data[item_key] ~= nil
+	local has_local = store and store.data[item_key] ~= nil
 	if not has_local and not comp_row then
 		return {'No price history for this item yet.'}
 	end
@@ -916,7 +934,9 @@ end
 -- auxForever: /aux memory detail
 function M.memory_counts()
 	local cached_n, today_n = 0, 0
-	for _ in pairs(value_cache) do cached_n = cached_n + 1 end
-	for _ in pairs(today_min) do today_n = today_n + 1 end
+	for _, store in pairs(stores) do
+		for _ in pairs(store.values) do cached_n = cached_n + 1 end
+		for _ in pairs(store.minimums) do today_n = today_n + 1 end
+	end
 	return cached_n, today_n
 end

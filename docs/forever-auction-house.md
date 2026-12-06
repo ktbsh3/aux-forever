@@ -56,6 +56,15 @@ date and who saw it.
 - Each faction has its own auction house; the neutral auctioneers (Gadgetzan, Booty Bay,
   Everlook) are shared by both factions. **[Outside]** (AHledger summary; a forum thread got
   contradictory answers). Settled by **E2**.
+- The local Blackwater build recognizes Booty Bay by creature IDs 9858, 15677 and 15681
+  **[Outside]**, from the Classic entries for [Kresky](https://www.wowhead.com/classic/npc=9858/auctioneer-kresky),
+  [Graves](https://www.wowhead.com/classic/npc=15677/auctioneer-graves), and
+  [O'reely](https://forever-tavern.com/npcs/classic/15681-auctioneer-o-reely/).
+  A matching player/NPC faction is the heuristic for a faction auctioneer. Which NPC ID and
+  faction the client supplies at each Forever auctioneer, including interaction without a selected
+  target, is **[Unknown]** until the Blackwater checks in `TESTING.md`. The addon's menu lets
+  players choose a market whenever it cannot identify one and correct any automatic choice.
+
 - There are no realms in the usual sense: one house per ruleset and faction in each region (six in
   the US, six in Europe). **[Outside]** (AHledger summary). WOW4E_AH_Trader keeps its data per region
   and per "connected realms reported by the client". Earlier client builds exposed backend subrealm

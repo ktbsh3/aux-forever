@@ -204,6 +204,39 @@ function M.age_suffix(age, age_seconds)
     return '  ' .. color(text)
 end
 
+local function auction_prices(tooltip, item_key, quantity, house, heading)
+    local latest, age, age_seconds = history.latest(item_key, house)
+    if heading then
+        tooltip:AddLine(heading, aux.color.accent.background())
+        if not latest then
+            tooltip:AddLine('No price history', aux.color.label.disabled())
+            return
+        end
+    end
+    local value = history.value(item_key, house)
+    local coins = settings.money_icons and GetCoinTextureString or money.to_string2
+    if settings.value then
+        -- 0.8.2 build 4 (FB-035, deep_structure; Tyler, 2026-11-09): the usual price shows as a percent
+        -- on the Value line, "Value: 2s (67%)  42m", as the Search tab's % Hist. Value column
+        -- and in its colors, instead of a "usually 3s" line under it. Its switch is "% of usual".
+        local share = ''
+        if latest and settings.usually ~= false and value and value > 0 then
+            share = ' (' .. gui.percentage_historical(aux.round(latest / value * 100)) .. ')'
+        end
+        -- (0.8.2 build 6, Tyler: "I dont want to put shift instructions in the tooltip": the
+        -- "Shift for 20" hint of build 1 is gone; Shift still shows a stack's prices)
+        tooltip:AddLine('Value: ' .. (latest and coins(latest * quantity) .. share .. age_suffix(age, age_seconds) or UNKNOWN), aux.color.tooltip.value())
+    end
+    if settings.daily then
+        local market_value = history.market_value(item_key, house)
+        local share = ''
+        if market_value and value and value > 0 then
+            share = ' (' .. gui.percentage_historical(aux.round(market_value / value * 100)) .. ')'
+        end
+        tooltip:AddLine('Today: ' .. (market_value and coins(market_value * quantity) .. share or UNKNOWN), aux.color.tooltip.value())
+    end
+end
+
 function extend_tooltip(tooltip, link, quantity, data)
     local item_id, suffix_id = info.parse_link(link)
     -- 0.9 (FB-058, jebbush; Tyler): full stack by default, hold Shift for 1 item.
@@ -258,37 +291,12 @@ function extend_tooltip(tooltip, link, quantity, data)
     local auctionable = not item_info or is_auctionable(item_id, item_info)
     -- 0.8: gear is priced per ending, which on Forever only the name tells (info.price_key)
     local item_key = info.link_price_key(link)
-    -- auxForever (0.5, build 3): Value is the latest look at the item (what players just saw at the
-    -- auction house); the multi-day usual price shows under it only when the two differ a lot
-    local latest, age, age_seconds = history.latest(item_key)
-    local value = history.value(item_key)
-    if auctionable then
-        if settings.value then
-            local function coins(amount)
-                return settings.money_icons and GetCoinTextureString(amount) or money.to_string2(amount)
-            end
-            -- 0.8.2 build 4 (FB-035, deep_structure; Tyler, 2026-11-09): the usual price shows as a percent
-            -- on the Value line, "Value: 2s (67%)  42m", as the Search tab's % Hist. Value column
-            -- and in its colors, instead of a "usually 3s" line under it. Its switch is "% of usual".
-            local share = ''
-            if latest and settings.usually ~= false and value and value > 0 then
-                share = ' (' .. gui.percentage_historical(aux.round(latest / value * 100)) .. ')'
-            end
-            -- (0.8.2 build 6, Tyler: "I dont want to put shift instructions in the tooltip": the
-            -- "Shift for 20" hint of build 1 is gone; Shift still shows a stack's prices)
-            tooltip:AddLine('Value: ' .. (latest and coins(latest * quantity) .. share .. per .. age_suffix(age, age_seconds) or UNKNOWN), aux.color.tooltip.value())
-        end
-        if settings.daily then
-            local market_value = history.market_value(item_key)
-            local share = ''
-            if market_value and value and value > 0 then
-                share = ' (' .. gui.percentage_historical(aux.round(market_value / value * 100)) .. ')'
-            end
-            if settings.money_icons then
-                tooltip:AddLine('Today: ' .. (market_value and GetCoinTextureString(market_value * quantity) .. per .. share or UNKNOWN), aux.color.tooltip.value())
-            else
-                tooltip:AddLine('Today: ' .. (market_value and money.to_string2(market_value * quantity) .. per .. share or UNKNOWN), aux.color.tooltip.value())
-            end
+    if auctionable and (settings.value or settings.daily) then
+        if aux.market == 'blackwater' then
+            auction_prices(tooltip, item_key, quantity, 'blackwater', 'Blackwater')
+            auction_prices(tooltip, item_key, quantity, 'faction', aux.faction_label())
+        else
+            auction_prices(tooltip, item_key, quantity, 'faction')
         end
     end
 

@@ -42,6 +42,8 @@ local known = {} -- item key text -> the lowest price already judged
 -- 0.8.2 (FB-036): item key text -> {market, at}: today's market as last read (market_now), so the
 -- next rounds do not open an item again and again while its price only moves along a flat market
 local markets = {}
+-- Faction reads remain usable at Blackwater until the ordinary 15-minute expiry.
+local faction_reads = {}
 MARKET_MEMORY = 15 * 60 -- seconds a read market is trusted for that
 local seen_items = {} -- during a round: item key text -> lowest price on the list
 -- 0.8.2 build 2 (FB-036, Swiftwren's Invoker's Cord): during a round, item ID -> the list's entry for
@@ -211,7 +213,7 @@ function M.item_facts(key, item_id)
     if quality == POOR then
         return nil, 0, 0
     end
-    local usual, days = history.value_and_complete_days(key)
+    local usual, days = history.value_and_complete_days(key, 'faction')
     if days > history_days then
         history_days = days
     end
@@ -242,8 +244,35 @@ local function settings()
     return aux.account_data.sniper_percent, aux.account_data.sniper_profit
 end
 
+-- today's market as far as the Sniper remembers it, for the round's check on the item list: the
+-- market read when the item was last opened (kept MARKET_MEMORY) and the last Full scan's market for
+-- its price key (kept SCAN_MARKET_TRUST). The lower counts. Review H-008, finding 5: a remembered
+-- market is dropped as soon as the list's lowest price is above it, since the units that made it are
+-- gone (a 55c snipe was refused against an 87c wall that had sold out).
+-- A Blackwater price says nothing about whether faction listings have sold.
+local function remembered_market(key, price_key, price)
+    local market
+    local cross_market = aux.market == 'blackwater'
+    local memory = cross_market and faction_reads[key] or nil
+    if not cross_market then memory = markets[key] end
+    if memory then
+        if GetTime() - memory.at >= MARKET_MEMORY or (not cross_market and price > memory.market) then
+            faction_reads[key] = nil
+            if not cross_market then markets[key] = nil end
+        else
+            market = memory.market
+        end
+    end
+    local scanned = price_key and scan_markets[price_key]
+    if scanned and scan_markets_at and GetTime() - scan_markets_at < SCAN_MARKET_TRUST and (cross_market or price <= scanned) then
+        market = market and min(market, scanned) or scanned
+    end
+    return market
+end
+
 function M.judge_record(record, market)
-    local usual, vendor, days = item_facts(record.price_key or record.item_key, record.item_id)
+    local price_key = record.price_key or record.item_key
+    local usual, vendor, days = item_facts(price_key, record.item_id)
     if usual == nil and vendor == nil then
         if not record.deal_key then
             return
@@ -254,7 +283,15 @@ function M.judge_record(record, market)
     end
     local percent, min_profit = settings()
     -- a deal already found is judged again (shown_deals) with the market it was found with
-    return judge(ceil(record.unit_buyout_price), usual, vendor, days, percent, min_profit, market or record.deal_market)
+    if aux.market == 'blackwater' then
+        local key = record.deal_key or (record.item_search_key and scan.item_key_string(record.item_search_key))
+            or (record.commodity and record.item_id .. ':0')
+        market = remembered_market(key, record.price_key or record.item_key, record.unit_buyout_price)
+    else
+        market = market or record.deal_market
+    end
+    local reason, profit, pct = judge(ceil(record.unit_buyout_price), usual, vendor, days, percent, min_profit, market)
+    return reason, profit, pct, market, (days or 0) >= MIN_DAYS and usual and max(usual, vendor or 0) or nil
 end
 
 local function find_deal(key)
@@ -318,7 +355,7 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
     -- and amounts count toward today's market (the item list only knows each one's lowest price,
     -- which may be a bid or the player's own). Only the version opened can be bought from this deal.
     local listed = records
-    if other_keys then
+    if other_keys and aux.market ~= 'blackwater' then
         listed = {}
         for _, record in ipairs(records) do tinsert(listed, record) end
         for _, other_key in ipairs(other_keys) do
@@ -351,10 +388,16 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
         set_gone(old)
         return
     end
-    local market = market_now(listed)
-    markets[key] = market and {market = market, at = GetTime()} or nil
-    local reason, profit, pct = judge_record(cheapest, market)
+    local market
+    if aux.market ~= 'blackwater' then
+        market = market_now(listed)
+        markets[key] = market and {market = market, at = GetTime()} or nil
+        faction_reads[key] = markets[key]
+    end
+    local reason, profit, pct, compared_market = judge_record(cheapest, market)
+    market = compared_market
     if not reason then
+        if aux.market == 'blackwater' and market then known[key] = nil end
         -- the list showed a bid, or the cheap one sold meanwhile
         set_gone(old)
         return
@@ -415,7 +458,8 @@ end
 -- look like a deal
 -- the Full scan's prices of one item -> its market by the Sniper's rule (rest_market, the cheapest
 -- price left out; how many sellers ask it is not kept by the scan, so that rule is not used here)
-scan.on_full_scan_view(function(at, key, flat)
+scan.on_full_scan_view(function(at, key, flat, house)
+    if house == 'blackwater' then return end
     if at ~= scan_markets_at then
         aux.wipe(scan_markets)
         scan_markets_at = at
@@ -444,28 +488,6 @@ scan.on_full_scan_view(function(at, key, flat)
     end
     scan_markets[key] = rest_market(cheapest, 0, others, total)
 end)
-
--- today's market as far as the Sniper remembers it, for the round's check on the item list: the
--- market read when the item was last opened (kept MARKET_MEMORY) and the last Full scan's market for
--- its price key (kept SCAN_MARKET_TRUST). The lower counts. Review H-008, finding 5: a remembered
--- market is dropped as soon as the list's lowest price is above it, since the units that made it are
--- gone (a 55c snipe was refused against an 87c wall that had sold out).
-local function remembered_market(key, price_key, price)
-    local market
-    local memory = markets[key]
-    if memory then
-        if GetTime() - memory.at >= MARKET_MEMORY or price > memory.market then
-            markets[key] = nil
-        else
-            market = memory.market
-        end
-    end
-    local scanned = price_key and scan_markets[price_key]
-    if scanned and scan_markets_at and GetTime() - scan_markets_at < SCAN_MARKET_TRUST and price <= scanned then
-        market = market and min(market, scanned) or scanned
-    end
-    return market
-end
 
 -- the other versions on this round's list of a gear candidate's name (item keys; nil: none)
 local function other_versions(result, price_key)
@@ -884,7 +906,12 @@ end
 function M.shown_deals()
     local shown = {}
     for _, deal in ipairs(deals) do
-        if judge_record(deal) then
+        local reason, profit, percent, market, usual = judge_record(deal)
+        if reason then
+            if aux.market == 'blackwater' then
+                deal.deal_reason, deal.deal_profit, deal.deal_percent = reason, profit, percent
+                deal.deal_market, deal.deal_usual = market, usual
+            end
             tinsert(shown, deal)
         end
     end
@@ -958,6 +985,15 @@ function aux.event.CLOSE()
     aux.wipe(markets)
 end
 
+function M.reset_market()
+    aux.wipe(known)
+    aux.wipe(deals)
+    aux.wipe(seen_items)
+    checked, refreshing, checking, round, last_count, last_seconds = nil, nil, nil, 0, nil, nil
+    history_days, history_days_known = 0, false
+    deals_changed = true
+end
+
 function tab.OPEN()
     frame:Show()
     buy_bar.attach(frame.listing)
@@ -1029,6 +1065,20 @@ local function refresh_deal(record)
     -- review H-008, finding 6: gear only when nothing else was searched since (see scan.last_read_is)
     local fresh = record.deal_read_at and GetTime() - record.deal_read_at <= FRESH_SECONDS
         and (record.commodity or scan.last_read_is(item_key))
+    if aux.market == 'blackwater' then
+        if not judge_record(record) then
+            buy_bar.show_note(record.name, 'No longer meets your deal settings')
+            return
+        end
+        -- Check every buyable tier against the same faction reference, even on a fresh listing.
+        if record.commodity then
+            local tiers = {}
+            for _, tier in ipairs(record.deal_tiers or {record}) do
+                if judge_record(tier) then tinsert(tiers, tier) end
+            end
+            record.deal_tiers = tiers
+        end
+    end
     if not item_key or fresh then
         if record.commodity then show_commodity_bar(record) else show_item_bar(record) end
         return
@@ -1054,7 +1104,8 @@ local function refresh_deal(record)
             refreshing = nil
             if record.commodity then
                 local tiers = {}
-                local market = market_now(fresh)
+                local market
+                if aux.market ~= 'blackwater' then market = market_now(fresh) end
                 for _, tier in ipairs(fresh) do
                     if judge_record(tier, market) then
                         tinsert(tiers, tier)
@@ -1078,6 +1129,11 @@ local function refresh_deal(record)
                     elseif not found and ceil(auction.unit_buyout_price) <= ceil(record.unit_buyout_price) then
                         found = auction
                     end
+                end
+                if found and aux.market == 'blackwater'
+                    and (ceil(found.unit_buyout_price) > ceil(record.unit_buyout_price) or not judge_record(found)) then
+                    buy_bar.show_note(record.name, 'No longer meets the shown price or deal settings')
+                    return
                 end
                 if found then
                     -- 0.8.2.1 (outside review, R-14): the deal takes on the auction found, prices
@@ -1286,5 +1342,5 @@ end
 
 -- /aux memory detail: what the Sniper keeps
 function M.memory_counts()
-    return count(known), count(seen_items), #deals, count(markets) + count(scan_markets)
+    return count(known), count(seen_items), #deals, count(markets) + count(faction_reads) + count(scan_markets)
 end

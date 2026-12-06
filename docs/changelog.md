@@ -6,6 +6,15 @@ CurseForge file's changelog box.
 A change that comes from a player's feedback credits them by in-game name at the end of its line:
 "(suggested by Darkhorse)" or "(reported by Darkhorse)". Who to credit is in `docs/feedback.md`.
 
+## Blackwater local build (2026-12-06)
+
+- Blackwater tooltips show Blackwater and faction prices with their own scan ages. **Change market**
+  corrects the choice for future scans, and aux remembers the choice when it can identify the
+  auctioneer.
+- Posting remembers separate bids and buyouts for each market. The open market supplies crafting
+  estimates and posting suggestions. The existing Sniper compares Blackwater listings with faction
+  prices, and other addons continue to get faction prices through `AuxForeverAPI`.
+
 ## 0.10.0.1 (2026-12-02)
 
 **`/reload` is enough** when updating from 0.10 (no new files added).

@@ -39,3 +39,4 @@ for a visual change, show a mockup first and build only once Tyler approves it (
 
 Where each decision is recorded in more detail: `docs/status-history.md`, `docs/changelog.md`, and
 the feedback entries named above in `docs/feedback.md`.
+| `blackwater-pricing.html` | Dual-price tooltip, market prompt, and **Change market** in the footer | Approved and built for the local fork (2026-12-06) |

@@ -2,6 +2,7 @@ select(2, ...) 'aux'
 
 local post = require 'aux.tabs.post'
 local gui = require 'aux.gui'
+local scan = require 'aux.core.scan'
 
 function M.print(...)
 	DEFAULT_CHAT_FRAME:AddMessage(LIGHTYELLOW_FONT_COLOR_CODE .. '<auxForever> ' .. join(map({...}, tostring), ' '))
@@ -11,6 +12,16 @@ end
 -- R-20; it was written in three files). 5% is Outside in docs/forever-auction-house.md (section 4):
 -- guides say so, and it has not been checked against a sale's mail yet (experiment E1).
 M.AUCTION_CUT = .05
+M.market = 'faction'
+
+function M.faction_label()
+    local faction, label = UnitFactionGroup('player')
+    return label or faction or 'Faction'
+end
+
+function M.market_data(house)
+    return (house or market) == 'blackwater' and faction_data.blackwater or faction_data
+end
 
 local event_frame = CreateFrame'Frame'
 for _, event in pairs{'ADDON_LOADED', 'PLAYER_LOGIN', 'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED'} do
@@ -42,7 +53,7 @@ do
 			for _, f in ipairs(handlers2) do f(arg1, ...) end
             sort_item_names(account_data.auctionable_items)
             print('loaded. aux by shirsig, re-imagined by a fan. /aux for help')
-            print(full_scan_reminder(account_data.replicate_time, time()))
+            print(full_scan_reminder(faction_data.last_full_scan, time()))
 		else
 			_M[event](arg1, ...)
 		end
@@ -623,6 +634,9 @@ function event.AUX_LOADED()
         M.faction_data = assign(aux.faction[key], {
             history = {},
             post = {},
+            blackwater = {history = {}, post = {}},
+            last_full_scan = 0,
+            auctioneers = {},
             inventory = {chars = {}, account_bank = {}},
         })
         -- Forever: the first test version recorded item prices divided by the number of auctions
@@ -673,6 +687,7 @@ end
 function M.clear_post_data()
 	-- emptied in place (outside review R-06): tabs/post keeps this same table reference
 	wipe(faction_data.post)
+	wipe(faction_data.blackwater.post)
 	print('Post data cleared.')
 end
 
@@ -1001,13 +1016,41 @@ do
     end
 end
 
-function AUCTION_HOUSE_SHOW()
-    compat_load_auction_house_ui()
-    hook_blizzard_frame()
-    hook_panel_layout()
-    if AuctionHouseFrame and AuctionHouseFrame:IsShown() then
-        set_blizzard_frame_shown(false)
+-- Only the NPC being interacted with identifies this visit. A target can be unrelated.
+-- Classic NPC IDs are Outside evidence. E2 checks them on Forever.
+local booty_bay = {['9858'] = true, ['15677'] = true, ['15681'] = true}
+function M.auctioneer_market()
+    local guid = UnitGUID('npc')
+    local id = type(guid) == 'string' and not (issecretvalue and issecretvalue(guid))
+        and strmatch(guid, '^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-') or nil
+    local saved = id and faction_data.auctioneers[id]
+    if saved == 'faction' or saved == 'blackwater' then return saved, id end
+    if booty_bay[id] then return 'blackwater', id end
+    local group = UnitFactionGroup('npc')
+    if not (issecretvalue and issecretvalue(group)) and (group == 'Alliance' or group == 'Horde')
+        and group == UnitFactionGroup('player') then
+        return 'faction', id
     end
+    return nil, id
+end
+
+local visit, previous_market
+local search = require 'aux.tabs.search'
+local function reset_market_results()
+    search.reset_market()
+    search.clear_shopping_list()
+    require('aux.tabs.sniper').reset_market()
+    require('aux.tabs.auctions').reset_market()
+    post.reset_market()
+end
+
+local function start_market(house, corrected)
+    if corrected or (previous_market and previous_market ~= house) then
+        reset_market_results()
+    end
+    M.market, previous_market = house, house
+    search.refresh_cost_line()
+    update_market_label()
     frame:Show()
     set_tab(1)
     -- auxForever: undercut mode is a choice for the moment, so it starts off every visit and stays
@@ -1018,8 +1061,44 @@ function AUCTION_HOUSE_SHOW()
     -- 0.9 (FB-032, Chawitsch): optional automatic Full scan when the auction house opens.
     -- Quietly skipped if Companion App prices are fresh (<3h), or if the 15-minute cooldown or another scan is active.
     local history = require 'aux.core.history'
-    if account_data.auto_full_scan and start_full_scan and not (history and history.companion_fresh and history.companion_fresh()) then
+    if account_data.auto_full_scan and not history.companion_fresh() then
         start_full_scan(true)
+    end
+end
+
+-- A choice belongs to the visit that opened its prompt. Closing makes it obsolete.
+function M.choose_market(house, session)
+    if not visit or session ~= visit or (house ~= 'faction' and house ~= 'blackwater') then return end
+    if visit.id then faction_data.auctioneers[visit.id] = house end
+    if visit.house == house then return end
+    local corrected = visit.house ~= nil
+    if corrected then
+        scan.end_market()
+        end_market_session()
+        visit = {id = visit.id}
+    end
+    visit.house = house
+    start_market(house, corrected)
+end
+
+function M.market_visit()
+    return visit
+end
+
+function AUCTION_HOUSE_SHOW()
+    compat_load_auction_house_ui()
+    hook_blizzard_frame()
+    hook_panel_layout()
+    if AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+        set_blizzard_frame_shown(false)
+    end
+    local house, id = auctioneer_market()
+    visit = {id = id, house = house}
+    if house then
+        start_market(house)
+    else
+        frame:Show()
+        prompt_market(visit)
     end
 end
 
@@ -1043,11 +1122,19 @@ do
 	function aux_events.CLOSE(f)
 		tinsert(handlers, f)
 	end
-	function AUCTION_HOUSE_CLOSED()
+	function end_market_session()
 		for _, handler in pairs(handlers) do
 			handler()
 		end
 		set_tab()
+	end
+	function AUCTION_HOUSE_CLOSED()
+		if visit and visit.house then scan.end_market() end
+		visit = nil
+		end_market_session()
+		hide_market_prompt()
 		frame:Hide()
+		M.market = 'faction'
+		search.refresh_cost_line()
 	end
 end

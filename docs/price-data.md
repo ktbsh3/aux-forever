@@ -7,6 +7,23 @@ Note (0.5): the sections up to "Plan for 0.5" describe the 0.4 data as it was wh
 written. 0.5 changed what is recorded and how the usual price is worked out; what was built is
 at the start of "Plan for 0.5".
 
+## Blackwater in the local fork
+
+Blackwater starts empty. Existing history and remembered auction prices stay under their legacy
+realm and faction. Blackwater uses a separate store under that same realm and faction, with its own
+daily lows, usual prices, age, Full scan freshness and cleanup. The client's Full scan cooldown
+uses the existing account timer. Auto Full scan waits for a market selection, and a faction
+Companion snapshot only suppresses it at the faction house.
+
+Crafting estimates and posting suggestions use the open market. Closing the auction house restores
+faction estimates. Remembered bids and buyouts are market-specific. Duration and item visibility are
+shared. `AuxForeverAPI` always returns faction prices, including eligible Companion prices.
+
+The Sniper uses the faction's usual price and its recent market observations to judge live
+Blackwater listings. The ordinary profit, percentage, history and expiry rules still apply. Sharing
+Blackwater history across factions is a future option once an in-game check confirms both factions
+see the same market (E2 in `docs/forever-auction-house.md`).
+
 ## In one paragraph
 
 aux keeps one short line of text per item: the lowest price it saw for that item today, plus the

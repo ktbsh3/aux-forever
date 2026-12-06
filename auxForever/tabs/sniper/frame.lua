@@ -727,7 +727,7 @@ do
             status_label:SetText(text)
         end
         -- the price history notice; redrawn, and its button shown or hidden, only when it changes
-        local notice, kind = history_notice(time(), aux.account_data.replicate_time, history_days, history_days_known)
+        local notice, kind = history_notice(time(), aux.faction_data.last_full_scan, history_days, history_days_known)
         if notice ~= last_notice then
             last_notice = notice
             notice_label:SetText(notice and (kind == 'stale' and aux.color.orange(notice) or aux.color.label.enabled(notice)) or '')

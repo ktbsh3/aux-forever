@@ -8,6 +8,25 @@ saved is exported in `docs/test-results/test-page-results.md`.
 
 If BugSack shows an error at any point, copy its full text into that step's note.
 
+## Current build · Blackwater local fork (2026-12-06)
+
+Use `auxForever-blackwater.zip`. Extract it into `Interface\AddOns` and type `/reload` if
+`0.10.0.1` is already installed. An install that adds files needs a full game restart.
+
+1. Clear your target with Escape. Right-click a faction auctioneer. The footer should say **Horde**
+   or **Alliance** without asking which market to use.
+2. With the faction auction house open, choose **Full** beside **Search** and search **Linen
+   Cloth/exact**. Point the mouse at Linen Cloth in your bags and note the **Value** and its age.
+3. At Booty Bay, clear your target with Escape and right-click the auctioneer. The footer should
+   say **Blackwater**. If the market prompt opens, record which auctioneer you clicked and choose
+   **Blackwater**.
+4. Search **Linen Cloth/exact** on **Full** at Booty Bay. Point the mouse at Linen Cloth in your bags.
+   **Blackwater** should appear above **Horde** or **Alliance**. Blackwater should show the newer age.
+   Close the auction house and hover again to see the usual faction-only display.
+5. At Booty Bay, click **Change market** in the footer while a search is running. Choose **Faction**.
+   The search should stop and the footer should switch. Use **Change market** to choose **Blackwater**
+   again. Close and reopen the same auctioneer to check that the choice sticks.
+
 ## 0.10.0.1 build 2 (released 2026-12-02, 7/7 tested pass, Step 6 audited)
 
 Built 2026-12-02 (Gemini Neon): final hotfix candidate combining `build 1` (granular scan ages

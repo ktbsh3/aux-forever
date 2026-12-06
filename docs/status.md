@@ -10,6 +10,11 @@ build-by-build log are there).
 
 ## Start here (next session)
 
+**Local Blackwater build (2026-12-06, branch `codex/blackwater-pricing`):** separate saved prices,
+posting bids and buyouts, and scan freshness. The existing Sniper compares Blackwater listings with
+faction prices. Booty Bay recognition and real client behavior still need the short checks in
+`TESTING.md`. This is a local fork build.
+
 **Released (`0.10.0.1` on 2026-12-02 on `main`):**
 - **Granular scan-age timestamps & freshness colors:** `<1m`, `1m` to `59m`, `1h` to `23h`, `1d` /
   `14d 3h`, capped at `>30d`, using the 5-tier color palette (`<3h` blue, `3-9h` green, `9-24h`

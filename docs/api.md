@@ -28,8 +28,8 @@ if aux and aux.IsReady() then
 end
 ```
 
-Prices are in copper, per item, for the player's realm and faction. aux learns them when the
-player searches or runs a Full scan at the auction house; an item aux has never seen has no price.
+Prices are in copper per item. These calls use the player's faction market, including while
+Blackwater is open. An item without faction price history returns nil.
 
 ## Functions
 

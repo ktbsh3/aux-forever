@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blackwater pricing | auxForever</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#191a1c;color:#eee;font:15px/1.5 system-ui,sans-serif}main{max-width:900px;margin:6vh auto;padding:24px}h1{font-size:30px;margin:0}h2{font-size:16px;margin:0 0 10px}.controls,footer,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.controls{margin:22px 0}.controls label{color:#ccc}button,select{background:linear-gradient(#424347,#303135);border:1px solid #111;color:#fff;padding:6px 12px;font:inherit;cursor:pointer}button:focus-visible,select:focus-visible{outline:2px solid #e5be5b}.window{border:2px solid #080809;background:#202124;box-shadow:0 8px 26px #0005}header,footer{background:#121315;padding:12px 16px}header{font-weight:bold;font-size:18px}strong,header span,.house{color:#e5be5b}.body{padding:24px;min-height:290px;display:grid;place-items:center}.tip{background:#090b12;border:1px solid #727479;border-radius:4px;padding:12px 17px;min-width:245px}.tip h2{color:white}.house{font-weight:bold;margin-top:8px}.age{color:#7ac4ff}.older{color:#83d58e}.silver{color:silver}.copper{color:#d79565}.muted,small{color:#b4b5b7}footer small{margin-left:auto}dialog{background:#232428;color:#fff;border:1px solid #76777b;max-width:min(360px,92vw);padding:20px}dialog::backdrop{background:#050609b8}.actions{justify-content:flex-end;margin-top:18px}[hidden]{display:none}
+</style>
+<main><h1>Blackwater pricing</h1><div class="controls"><label>Character <select id="side"><option>Horde</option><option>Alliance</option></select></label><label>Price history <select id="historyState"><option>Both houses</option><option>Faction only</option><option>Blackwater only</option><option>Neither house</option></select></label><button id="unknown">Try unfamiliar auctioneer</button><button id="visit">Close auction house</button></div>
+<section class="window"><header>aux<span>Forever</span></header><div class="body"><section class="tip" aria-live="polite"><h2>Linen Cloth</h2><div>Vendor: 1<span class="copper">c</span></div><div id="prices"></div></section></div><footer><strong id="market"></strong><button id="change">Change market</button><small>aux by shirsig, re-imagined by a fan</small></footer></section>
+<dialog id="prompt"><h2 id="question"></h2><p id="explain"></p><div class="actions"><button id="faction">Faction</button><button id="neutral">Blackwater</button></div></dialog></main>
+<script>
+const el=id=>document.getElementById(id);
+let open=true, blackwater=true;
+function group(house,known,neutral,heading){
+ const label=heading?'<div class="house">'+house+'</div>':'';
+ if(!known)return label+(heading?'<div class="muted">No price history</div>':'<div>Value: ?</div><div>Today: ?</div>');
+ const price=neutral?'18<span class="copper">c</span>':'1<span class="silver">s</span> 20<span class="copper">c</span>';
+ return label+'<div>Value: '+price+' (100%) <span class="'+(neutral?'age':'older')+'">'+(neutral?'12m':'5h')+'</span></div><div>Today: '+price+' (100%)</div>';
+}
+function draw(){
+ const dual=open&&blackwater,state=el('historyState').selectedIndex,side=el('side').value;
+ el('prices').innerHTML=(dual?group('Blackwater',state===0||state===2,true,true):'')+group(side,state<2,false,dual);
+ el('market').textContent=dual?'Blackwater':side;
+ el('market').hidden=el('change').hidden=!open;
+ el('visit').textContent=open?'Close auction house':'Open Blackwater';
+}
+function choose(correction){
+ el('question').textContent=correction?'Change market':'Which market is this?';
+ el('explain').textContent=correction?'Future scans and posting prices will use the market you choose.':'Choose where to save prices from this auctioneer.';
+ el('prompt').showModal();
+}
+el('unknown').onclick=()=>choose(false);el('change').onclick=()=>choose(true);
+function selectMarket(value){open=true;blackwater=value;el('prompt').close();draw()}
+el('faction').onclick=()=>selectMarket(false);el('neutral').onclick=()=>selectMarket(true);
+el('visit').onclick=()=>{open=!open;blackwater=true;draw()};el('side').onchange=el('historyState').onchange=draw;draw();
+</script></html>

@@ -193,17 +193,46 @@ function aux.event.PLAYER_LOGIN()
 	data = aux.faction_data.post
 end
 
-function read_settings(item_key)
-	item_key = item_key or selected_item.key
+local function faction_settings(item_key)
 	return data[item_key] and persistence.read(settings_schema, data[item_key]) or get_default_settings()
 end
+
+function read_settings(item_key)
+	item_key = item_key or selected_item.key
+	local settings = faction_settings(item_key)
+	if aux.market == 'blackwater' then
+		local prices = aux.faction_data.blackwater.post[item_key]
+		settings.start_price = prices and prices.start_price or 0
+		settings.buyout_price = prices and prices.buyout_price or 0
+	end
+	return settings
+end
+
 function write_settings(settings, item_key)
 	item_key = item_key or selected_item.key
+	if aux.market == 'blackwater' then
+		aux.faction_data.blackwater.post[item_key] = {
+			start_price = settings.start_price, buyout_price = settings.buyout_price,
+		}
+		local shared = faction_settings(item_key)
+		shared.duration, shared.hidden = settings.duration, settings.hidden
+		settings = shared
+	end
 	data[item_key] = persistence.write(settings_schema, settings)
 end
 
 do
 	local bid_selections, buyout_selections = {}, {}
+	function M.reset_market()
+		aux.wipe(bid_selections)
+		aux.wipe(buyout_selections)
+		auto_price_key, other_endings_lowest = nil, nil
+		if post_state and post_state.pending then
+			finish_post_state('cancelled')
+			aux.hide_popup('AUX_POST_CONFIRM')
+		end
+		clear_auctions()
+	end
 	function get_bid_selection()
 		return bid_selections[selected_item.key]
 	end
@@ -590,6 +619,7 @@ function post_auction()
         last_bags = bags_before,
         updated_at = GetTime(),
     }
+    local visit = aux.market_visit()
     set_post_state(current_post)
     local needs_confirm
     if post.commodity then
@@ -607,7 +637,12 @@ function post_auction()
             set_post_state(nil)
         end
         local posted = max(0, bags_before - bag_count(item_key))
-        show_post_message(post_result_text(outcome, wanted, posted, name, error_text))
+        local result, result_color = post_result_text(outcome, wanted, posted, name, error_text)
+        if aux.market_visit() ~= visit then
+            if result then aux.print(result) end
+            return
+        end
+        show_post_message(result, result_color)
         update_inventory_records()
         local all_posted = true
         for _, record in pairs(inventory_records) do

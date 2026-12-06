@@ -2021,14 +2021,14 @@ try('sniper round', function()
   run(60)
   check('sniper: a round completed', sniper.round >= 1)
   check('sniper: three days of Full scans, no notice', sniper.history_days >= 3 and (sniper.notice_label.__text or '') == '')
-  local scanned = aux.account_data.replicate_time
-  aux.account_data.replicate_time = time() - 4 * 24 * 60 * 60
+  local scanned = aux.faction_data.last_full_scan
+  aux.faction_data.last_full_scan = time() - 4 * 24 * 60 * 60
   local sets = 0
   local set_text = sniper.notice_label.SetText
   rawset(sniper.notice_label, 'SetText', function(self, t) sets = sets + 1; return set_text(self, t) end)
   sniper.update_controls(); sniper.update_controls()
   check('sniper: a stale Full scan shows the warning and its button, drawn once', (sniper.notice_label.__text or ''):find('4 days ago', 1, true) ~= nil and sniper.notice_button.__shown == true and sets == 1)
-  aux.account_data.replicate_time = scanned
+  aux.faction_data.last_full_scan = scanned
   sniper.update_controls()
   rawset(sniper.notice_label, 'SetText', nil)
   check('sniper: a fresh Full scan hides it again', sniper.notice_button.__shown == false)
@@ -2536,8 +2536,8 @@ try('per-frame work 0.4', function()
 
   -- price history: a price that is not a new daily low does not unpack the saved history
   local history = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
-  local real_data, reads = history.data, 0
-  history.data = setmetatable({}, {__index = function(_, k) reads = reads + 1 return real_data[k] end, __newindex = function(_, k, v) real_data[k] = v end})
+  local real_data, reads = history.store_for().data, 0
+  history.store_for().data = setmetatable({}, {__index = function(_, k) reads = reads + 1 return real_data[k] end, __newindex = function(_, k, v) real_data[k] = v end})
   local function auction(price) return {item_key = '4321:0', buyout_price = price, count = 1} end
   history.process_auction(auction(500))
   local after_first = reads
@@ -2545,7 +2545,7 @@ try('per-frame work 0.4', function()
   check('history: higher prices do not unpack the saved history', reads == after_first)
   history.process_auction(auction(400))
   check('history: a new low is still recorded', history.market_value('4321:0') == 400)
-  history.data = real_data
+  history.store_for().data = real_data
 end)
 
 
@@ -3208,7 +3208,7 @@ try('price data 0.5', function()
   local old_points = {}
   local old_values = {300, 310, 290, 900, 305}
   for i, v in ipairs(old_values) do tinsert(old_points, {value = v, time = midnight_after(i)}) end
-  h.data['9006:0'] = persistence.write(old_schema, {next_push = midnight_after(0), daily_min_buyout = 280, data_points = old_points})
+  h.store_for().data['9006:0'] = persistence.write(old_schema, {next_push = midnight_after(0), daily_min_buyout = 280, data_points = old_points})
   local converted = h.read_record('9006:0')
   local all_kept = #converted.points == #old_values
   for i, v in ipairs(old_values) do
@@ -3218,9 +3218,9 @@ try('price data 0.5', function()
   check('price: a 0.4 line keeps today\'s lowest', converted.low == 280 and converted.day == today)
   check('price: the converted usual price is the old one for steady prices', h.value('9006:0') == 305)
   h.write_record('9006:0', converted)
-  check('price: the converted line is saved in the 0.5 form', not h.data['9006:0']:find('^%d%d%d%d%d%d%d%d'))
+  check('price: the converted line is saved in the 0.5 form', not h.store_for().data['9006:0']:find('^%d%d%d%d%d%d%d%d'))
   -- a stale day 0.4 line (last scanned days ago) moves its lowest into the past days
-  h.data['9007:0'] = persistence.write(old_schema, {next_push = midnight_after(3), daily_min_buyout = 444, data_points = {}})
+  h.store_for().data['9007:0'] = persistence.write(old_schema, {next_push = midnight_after(3), daily_min_buyout = 444, data_points = {}})
   local stale = h.read_record('9007:0')
   check('price: a stale 0.4 day becomes a past day', #stale.points == 1 and stale.points[1].value == 444 and stale.points[1].day == today - 3)
 
@@ -3824,7 +3824,7 @@ try('0.5: Full scan reminder at login', function()
   check('reminder: days ago', plain(aux.full_scan_reminder(now - 3 * 86400, now)):find('Last Full scan: 3 days ago.', 1, true) ~= nil)
   check('reminder: just now', plain(aux.full_scan_reminder(now - 60, now)):find('less than an hour ago', 1, true) ~= nil)
   local src = io.open('aux-addon.lua'):read('*a')
-  check('reminder: printed at login', src:find("print(full_scan_reminder(account_data.replicate_time, time()))", 1, true) ~= nil)
+  check('reminder: printed at login', src:find("print(full_scan_reminder(faction_data.last_full_scan, time()))", 1, true) ~= nil)
 end)
 
 -- 0.6: two looks, New (default) and Classic, picked in Settings and applied at login. Run with the
@@ -4819,7 +4819,7 @@ try('0.7: AuxForeverAPI', function()
   check('api: the usual price', usual == h.value('214001:0') and seen == 0)
   check('api: unknown items give nil', api.GetLatestPrice(214999) == nil and api.GetUsualPrice(214999) == nil)
   check('api: bad input gives nil, not an error', api.GetLatestPrice(nil) == nil and api.GetLatestPrice({}) == nil and api.GetLatestPrice('Linen Cloth') == nil and api.GetUsualPrice(-3) == nil)
-  h.data['214001:0'], h.data['214001:1234'] = nil, nil
+  h.store_for().data['214001:0'], h.store_for().data['214001:1234'] = nil, nil
   local src = io.open('core/api.lua'):read('*a')
   check('api: no frame or timer of its own (performance)', not src:find('CreateFrame', 1, true) and not src:find('coro_thread', 1, true) and not src:find('OnUpdate', 1, true))
 end)
@@ -5425,10 +5425,10 @@ try('0.8: review H-006', function()
   check('H-006 7: before, the old mixed price answers by item ID', api.GetUsualPrice(4593) ~= nil)
   h.process_auction({buyout_price = 1000, count = 1, price_key = '4593:of the owl', item_key = '4593:0'})
   h.process_auction({buyout_price = 1000, count = 1, price_key = '4594:of the owl', item_key = '4594:0'})
-  check('H-006 7: the old mixed price is retired once an ending has a price', h.data['4593:0'] == nil and api.GetUsualPrice(4593) == nil and api.GetLatestPrice(4593) == nil)
-  check('H-006 7: the ending keeps its own price', h.data['4593:of the owl'] ~= nil)
-  check('H-006 7: a plain price seen since the update stays', h.data['4594:0'] ~= nil)
-  for _, key in ipairs{'4593:of the owl', '4594:0', '4594:of the owl'} do h.data[key] = nil end
+  check('H-006 7: the old mixed price is retired once an ending has a price', h.store_for().data['4593:0'] == nil and api.GetUsualPrice(4593) == nil and api.GetLatestPrice(4593) == nil)
+  check('H-006 7: the ending keeps its own price', h.store_for().data['4593:of the owl'] ~= nil)
+  check('H-006 7: a plain price seen since the update stays', h.store_for().data['4594:0'] ~= nil)
+  for _, key in ipairs{'4593:of the owl', '4594:0', '4594:of the owl'} do h.store_for().data[key] = nil end
 end)
 
 -- 0.8 (Tyler): clearing the search bar and clicking elsewhere showed "<>"
@@ -5597,7 +5597,7 @@ try('0.8.1: profit or loss on the Materials line', function()
   search.recipe_cost_tooltip(tip, recipe(7612))
   all = table.concat(lines, '\n')
   check('fb026: the hover says how to learn a missing price', all:find('no price yet', 1, true) and all:find('Search for it at the auction house', 1, true) ~= nil)
-  for _, key in ipairs{'7601:0', '7610:0', '7611:0'} do h.data[key] = nil end
+  for _, key in ipairs{'7601:0', '7610:0', '7611:0'} do h.store_for().data[key] = nil end
 end)
 
 -- 0.8.2, FB-036 (reported by Swiftwren): the Sniper offered "deals at 4% of the usual price" on items
@@ -5685,7 +5685,7 @@ try('0.8.2: the Sniper checks today\'s market', function()
   restore()
   sniper.clear_deals()
   sniper.settings_changed()
-  for id = 601, 605 do h.data[id .. ':0'] = nil end
+  for id = 601, 605 do h.store_for().data[id .. ':0'] = nil end
 end)
 
 -- 0.8.2, FB-037 (reported by deep_structure: "i cant scan today") and FB-027: since launch the
@@ -6006,7 +6006,7 @@ try('0.8.2: Usually switch and the Shift hint', function()
   stack = tip_lines(20)
   check('fb033: with Shift held, 1-item plain price', stack:find('Value: 0.39 (45%)  today', 1, true) ~= nil and stack:find('for 20', 1, true) == nil)
   G.IsShiftKeyDown = real_shift
-  h.data['7601:0'] = nil
+  h.store_for().data['7601:0'] = nil
 end)
 
 -- 0.8.2 build 3, review H-008 (Gemini, docs/reviews/2026-11-09-sniper-0.8.2.md) of the Sniper's
@@ -6156,7 +6156,7 @@ try('0.8.2: Sniper review H-008', function()
   rawset(C_AuctionHouse, 'GetItemKeyInfo', real_key_info)
   sniper.clear_deals()
   sniper.settings_changed()
-  for id in pairs(names) do h.data[id .. ':0'] = nil end
+  for id in pairs(names) do h.store_for().data[id .. ':0'] = nil end
 end)
 
 -- review H-008 (note under finding 2): reading one version of a Sniper deal again before buying it
@@ -6166,7 +6166,7 @@ try('0.8.2: a deal read again records no day price', function()
   local h = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
   local items = {{id = 951, name = 'Reread Belt', min = 500, qty = 2, auctions = {{buyout = 500}, {buyout = 600}}}}
   local run, restore = fake_ah(items)
-  h.data['951:0'] = nil
+  h.store_for().data['951:0'] = nil
   local done
   scan.start{type = 'list', quiet = true, no_view = true, queries = {{item_keys = {{itemID = 951, itemSuffix = 0, itemLevel = 0}}}}, on_complete = function() done = true end}
   for _ = 1, 40 do run(1); if done then break end end
@@ -6179,7 +6179,7 @@ try('0.8.2: a deal read again records no day price', function()
   _, units = h.today_market('951:0')
   check('h008: a normal read still does', done and units == 2)
   restore()
-  h.data['951:0'] = nil
+  h.store_for().data['951:0'] = nil
 end)
 
 -- 0.8.2 build 5 (Tyler: "clean, consistent"): the Sniper's Why column shows its percent in the colors
@@ -6248,7 +6248,7 @@ try('0.8.2 build 6: Full scan button and % of usual in crafting', function()
   search.recipe_cost_tooltip(tip, {reagents = {{item_id = 7701, count = 2}}, output = {item_id = 7702, count = 1}})
   check('b6: the % of usual switch turns it off there too', not table.concat(lines, '\n'):find('%)', 1, true))
   a.character_data.tooltip.usually = true
-  h.data['7701:0'] = nil; h.data['7702:0'] = nil
+  h.store_for().data['7701:0'] = nil; h.store_for().data['7702:0'] = nil
 end)
 
 -- Outside review of 2026-11-10 (docs/reviews/2026-11-10-outside-review.md), 0.8.2.1
@@ -6356,7 +6356,7 @@ try('outside review: R-03 R-04 R-06', function()
   sniper.settings_changed()
   a.account_data.sniper_percent, a.account_data.sniper_profit = old_percent, old_profit
   G.GetItemInfo = real_info
-  h.data['955:0'] = nil
+  h.store_for().data['955:0'] = nil
 end)
 
 -- R-18: an event reaches every listener exactly once, also when a callback makes new listeners
@@ -6444,7 +6444,7 @@ try('outside review: R-07 R-08 R-09 the Full scan', function()
   set(C_PlayerInfo, 'CanUseItem', function() records_built = records_built + 1; return true end) -- asked once per auction record
   local keys = {'981:0', '982:of the wolf', '982:of the bear'}
   local function full_scan(params, ticks_after)
-    for _, key in ipairs(keys) do h.data[key] = nil end
+    for _, key in ipairs(keys) do h.store_for().data[key] = nil end
     local done, result, frames = false, nil, 0
     params.type, params.queries, params.get_all, params.quiet = 'list', {{blizzard_query = {}}}, true, true
     params.on_complete = function(r) done, result = true, r end
@@ -6453,7 +6453,7 @@ try('outside review: R-07 R-08 R-09 the Full scan', function()
     fire('REPLICATE_ITEM_LIST_UPDATE')
     for _ = 1, ticks_after or 3000 do tick(); frames = frames + 1; if done then break end end
     local lines = {}
-    for _, key in ipairs(keys) do tinsert(lines, key .. '=' .. tostring(h.data[key])) end
+    for _, key in ipairs(keys) do tinsert(lines, key .. '=' .. tostring(h.store_for().data[key])) end
     return table.concat(lines, ' '), result, frames, done
   end
   -- R-08: the lean read records the same prices as the read that builds records
@@ -6463,7 +6463,7 @@ try('outside review: R-07 R-08 R-09 the Full scan', function()
   local progress = {}
   local lean, result = full_scan({on_progress = function(done, total) tinsert(progress, done .. '/' .. total) end})
   check('R-08: the Full scan builds no auction record', records_built == 0)
-  check('R-08: and records the same prices, per ending', lean == with_records and h.data['982:of the wolf'] ~= nil and h.data['982:of the bear'] ~= nil)
+  check('R-08: and records the same prices, per ending', lean == with_records and h.store_for().data['982:of the wolf'] ~= nil and h.store_for().data['982:of the bear'] ~= nil)
   check('R-08: it says how far it is and ends at all of them', progress[#progress] == #list .. '/' .. #list)
   check('R-08: the result says how many were read', result and result.full and result.full.recorded == #list)
 
@@ -6508,7 +6508,7 @@ try('outside review: R-07 R-08 R-09 the Full scan', function()
   scan.abort()
   list = short
   for i = #saved, 1, -1 do rawset(saved[i][1], saved[i][2], saved[i][3]) end
-  for _, key in ipairs(keys) do h.data[key] = nil end
+  for _, key in ipairs(keys) do h.store_for().data[key] = nil end
   G.GetItemInfo = real_info
 end)
 
@@ -6608,7 +6608,7 @@ try('outside review: smaller findings', function()
   sniper.check_item = real_check
   sniper.settings_changed()
   a.account_data.sniper_percent, a.account_data.sniper_profit = old_percent, old_profit
-  h.data['971:of the wolf'] = nil
+  h.store_for().data['971:of the wolf'] = nil
   for i = #saved, 1, -1 do rawset(saved[i][1], saved[i][2], saved[i][3]) end
   G.GetItemInfo = real_info
 
@@ -6650,31 +6650,31 @@ try('outside review: R-10 old prices are forgotten', function()
   local function M(name) return loadstring("select(2, ...) '" .. name .. "'; return _M")('auxForever', addon) end
   local a, h = M 'aux', M 'aux.core.history'
   local d = h.today()
-  local function line(record) h.write_record('x', record); local str = h.data['x']; h.data['x'] = nil; return str end
-  h.data['9801:0'] = line({day = d - 100, low = 50, points = {{day = d - 101, value = 60, units = 5}}}) -- last seen 100 days ago
-  h.data['9802:0'] = line({day = d - 10, low = 50, points = {}})                                       -- seen 10 days ago
-  h.data['9803:0'] = line({day = d, low = 50, points = {{day = d - 200, value = 60}}})                 -- seen today, old past days
-  h.data['9804:of the wolf'] = line({day = d, points = {{day = d - 95, value = 60, units = 3}}})       -- read today, last seen 95 days ago
-  h.data['9805:0'] = line({day = d - 90, market = 70, units = 4, points = {}})                         -- exactly 90 days: kept
+  local function line(record) h.write_record('x', record); local str = h.store_for().data['x']; h.store_for().data['x'] = nil; return str end
+  h.store_for().data['9801:0'] = line({day = d - 100, low = 50, points = {{day = d - 101, value = 60, units = 5}}}) -- last seen 100 days ago
+  h.store_for().data['9802:0'] = line({day = d - 10, low = 50, points = {}})                                       -- seen 10 days ago
+  h.store_for().data['9803:0'] = line({day = d, low = 50, points = {{day = d - 200, value = 60}}})                 -- seen today, old past days
+  h.store_for().data['9804:of the wolf'] = line({day = d, points = {{day = d - 95, value = 60, units = 3}}})       -- read today, last seen 95 days ago
+  h.store_for().data['9805:0'] = line({day = d - 90, market = 70, units = 4, points = {}})                         -- exactly 90 days: kept
   local day_seconds = 24 * 60 * 60
-  h.data['9806:0'] = (time() - 100 * day_seconds) .. '#45#' .. '40@' .. (time() - 101 * day_seconds)   -- a 0.4 line, 100 days old
-  h.data['9807:0'] = (time() - 5 * day_seconds) .. '#45#'                                              -- a 0.4 line, 5 days old
-  check('R-10: the day a line was last seen is its newest price\'s day', h.last_seen_day(h.data['9801:0']) == d - 100 and h.last_seen_day(h.data['9804:of the wolf']) == d - 95 and h.last_seen_day(h.data['9803:0']) == d)
+  h.store_for().data['9806:0'] = (time() - 100 * day_seconds) .. '#45#' .. '40@' .. (time() - 101 * day_seconds)   -- a 0.4 line, 100 days old
+  h.store_for().data['9807:0'] = (time() - 5 * day_seconds) .. '#45#'                                              -- a 0.4 line, 5 days old
+  check('R-10: the day a line was last seen is its newest price\'s day', h.last_seen_day(h.store_for().data['9801:0']) == d - 100 and h.last_seen_day(h.store_for().data['9804:of the wolf']) == d - 95 and h.last_seen_day(h.store_for().data['9803:0']) == d)
   a.faction_data.history_trimmed = nil
   local forgotten
   a.coro_thread(function() forgotten = h.forget_old_prices() end)
   for _ = 1, 20 do tick() end
-  check('R-10: prices last seen more than 90 days ago are forgotten', h.data['9801:0'] == nil and h.data['9804:of the wolf'] == nil and h.data['9806:0'] == nil)
-  check('R-10: newer ones are kept, also at exactly 90 days and with old past days', h.data['9802:0'] ~= nil and h.data['9803:0'] ~= nil and h.data['9805:0'] ~= nil and h.data['9807:0'] ~= nil)
+  check('R-10: prices last seen more than 90 days ago are forgotten', h.store_for().data['9801:0'] == nil and h.store_for().data['9804:of the wolf'] == nil and h.store_for().data['9806:0'] == nil)
+  check('R-10: newer ones are kept, also at exactly 90 days and with old past days', h.store_for().data['9802:0'] ~= nil and h.store_for().data['9803:0'] ~= nil and h.store_for().data['9805:0'] ~= nil and h.store_for().data['9807:0'] ~= nil)
   check('R-10: it says how many it forgot', forgotten == 3)
   check('R-10: a forgotten item has no price any more', h.value('9801:0') == nil and h.latest('9801:0') == nil)
   -- once a day: a second run the same day does nothing
-  h.data['9808:0'] = line({day = d - 300, low = 5, points = {}})
+  h.store_for().data['9808:0'] = line({day = d - 300, low = 5, points = {}})
   local again = 'not run'
   a.coro_thread(function() again = h.forget_old_prices() end)
   for _ = 1, 5 do tick() end
-  check('R-10: it runs once a day', again == nil and h.data['9808:0'] ~= nil)
-  for _, key in ipairs{'9802:0', '9803:0', '9805:0', '9807:0', '9808:0'} do h.data[key] = nil end
+  check('R-10: it runs once a day', again == nil and h.store_for().data['9808:0'] ~= nil)
+  for _, key in ipairs{'9802:0', '9803:0', '9805:0', '9807:0', '9808:0'} do h.store_for().data[key] = nil end
 end)
 
 -- R-19 (Tyler, 2026-11-10: yes): the pad buttons go back to the game when a fight starts and come
@@ -7481,7 +7481,7 @@ try('0.9 build 2: FB-058 stack default toggle and removed seen prefix', function
   SlashCmdList.AUX('tooltip stack on')
   check('FB-058: /aux tooltip stack on restores default', settings.stack == true and stack_box:GetChecked() == true)
   G.IsShiftKeyDown = real_shift
-  h.data['7609:0'] = nil
+  h.store_for().data['7609:0'] = nil
 end)
 
 try('0.9 build 2: FB-061 Professions cost line toggle (live without reload)', function()
@@ -7786,7 +7786,7 @@ try('0.9 build 3: Option B tooltips, aligned crafting hover, and T1-T6 wording',
     and call:find('After 5% AH cut | 3s 80c', 1, true) ~= nil
     and call:find('sells for', 1, true) == nil)
   a.account_data.merchant_buy[7905] = nil
-  for _, k in ipairs{'7901:0', '7902:0', '7903:0', '7904:0'} do h.data[k] = nil end
+  for _, k in ipairs{'7901:0', '7902:0', '7903:0', '7904:0'} do h.store_for().data[k] = nil end
 
   -- T1, T2, T3, T4, T6 wording trims and Settings popup +12px breathing room
   check('0.9b3: T1 Deposit and T2 AH cut (5%)', plain(post.deposit_label.__text) == 'Deposit' and plain(post.cut_label.__text) == 'AH cut (5%)')
@@ -7984,7 +7984,7 @@ try('0.9 build 4: FB-055 Narrower Sniper scopes, favorites, quality, and UI', fu
     #sniper.deals == 1 and sniper.deals[1].buyout_price == 1200 and sniper.deals[1].deal_scope == 'fav:usable:1')
   rawset(scan_exports, 'read_item', real_read)
   G.GetItemInfo = real_info
-  h.data['8501:0'] = nil
+  h.store_for().data['8501:0'] = nil
 
   -- Watch chips, More... grouped menu (Categories + Search Favorites), and Quality menu UI
   sniper.watch_chips[2]:Click()

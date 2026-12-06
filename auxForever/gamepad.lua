@@ -136,6 +136,7 @@ local dialog
 local function root()
     -- aux's dialog comes first: it is made last, so a menu left open under it was found before it
     -- and the pad moved behind the dialog (review H-006, finding 4)
+    if market_prompt:IsShown() then return market_prompt end
     if dialog and dialog:IsShown() then return dialog end
     return find_popup(frame) or frame
 end
@@ -513,6 +514,7 @@ end
 
 -- LB and RB: the top bar, from the item that has the focus or else the selected tab
 function top_bar_step(step)
+    if market_prompt:IsShown() then return end
     local items = top_bar()
     local index = tabs._selected or 1
     for i, item in ipairs(items) do

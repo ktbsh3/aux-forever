@@ -30,6 +30,7 @@ M.PRIORITY_USER = 3       -- explicit Search, Post, Auctions, Buy refresh (defau
 local TIMEOUT = 20
 
 local state
+local previous_requests = {}
 
 -- auxForever: search timing log (/aux debug). While it is on, each search records where its time
 -- goes and prints a summary when it ends, so slow searches can be measured instead of guessed.
@@ -127,7 +128,9 @@ local QUALITY_FILTERS = {
     Enum.AuctionHouseFilter.LegendaryQuality,
 }
 
+local last_read
 function aux.event.CLOSE()
+	last_read = nil
 	abort()
 end
 
@@ -140,7 +143,7 @@ function M.is_throttled()
 end
 
 -- 0.8.2 build 3 (review H-008, finding 2): code that wants every item's prices from a Full scan (the
--- Sniper) registers f(at, key, flat): at is the same for every item of one scan, flat the unit prices
+-- Sniper) registers f(at, key, flat, scan_state.market): at is the same for every item of one scan, flat the unit prices
 -- and units as history.market_price takes them
 local view_handlers = {}
 function M.on_full_scan_view(f)
@@ -179,6 +182,11 @@ function M.bidder_auctions()
 end
 
 function M.start(params)
+    local visit = aux.market_visit()
+    if visit and not visit.house then
+        do (params.on_abort or pass)() end
+        return false
+    end
     local priority = params.priority or PRIORITY_USER
     if state then
         -- 0.9: a lower-priority scan (background refill, Sniper/Live round) never kills a running
@@ -201,10 +209,14 @@ function M.start(params)
             id = aux.coro_id(),
             params = params,
             priority = priority,
+            market = aux.market,
             listener_ids = {},
             views = {}, -- price key -> unit prices and counts seen so far in this scan
         }
         scan_state = state
+        while previous_requests[params.get_all == true] do
+            aux.coro_wait()
+        end
         -- background scans (Sniper rounds, the Auctions tab's price check) set quiet: no chat lines
         timing = aux.account_data.debug_timing and not params.quiet and new_timing() or nil
         scan()
@@ -222,6 +234,27 @@ function M.start(params)
         end
     end)
     return true
+end
+
+-- Preserve just the answer listeners across the boundary. The client does not tag
+-- browse responses or same-item responses with the request that produced them.
+function M.end_market()
+    local pending = state and state.pending_request
+    if pending and not pending.answered() then
+        for id in pairs(pending.ids) do
+            state.listener_ids[id] = nil
+        end
+        local full = state.params.get_all == true
+        previous_requests[full] = pending
+        aux.coro_thread(function()
+            while not pending.answered() and GetTime() < pending.deadline do
+                aux.coro_wait()
+            end
+            for id in pairs(pending.ids) do aux.kill_listener(id) end
+            if previous_requests[full] == pending then previous_requests[full] = nil end
+        end)
+    end
+    abort()
 end
 
 function M.abort()
@@ -315,7 +348,7 @@ end
 -- Starts listening for any of the given events before a request is sent; the returned
 -- function waits until one arrives (and passes the optional predicate), the optional stop
 -- function returns true, or the timeout runs out.
-function listen(events, predicate)
+function listen(events, predicate, request_timeout)
     local received
     local ids = {}
     for _, event in ipairs(events) do
@@ -327,6 +360,13 @@ function listen(events, predicate)
         ids[id] = true
         state.listener_ids[id] = true
     end
+    if request_timeout then
+        state.pending_request = {
+            ids = ids,
+            deadline = GetTime() + request_timeout,
+            answered = function() return received end,
+        }
+    end
     return function(timeout, stop)
         local t0 = GetTime()
         while not received and GetTime() - t0 < (timeout or TIMEOUT) and not (stop and stop(GetTime() - t0)) do
@@ -336,6 +376,7 @@ function listen(events, predicate)
             aux.kill_listener(id)
             state.listener_ids[id] = nil
         end
+        if request_timeout then state.pending_request = nil end
         return received
     end
 end
@@ -371,7 +412,7 @@ function request(send, events, match, cached)
             end)
             state.listener_ids[signal_id] = true
         end
-        local wait = listen(events, match)
+        local wait = listen(events, match, TIMEOUT)
         send()
         local received = wait(TIMEOUT, function(elapsed)
             return dropped or (cached and elapsed > 1 and cached())
@@ -493,7 +534,6 @@ end
 -- 0.8.2 build 3 (review H-008, finding 6): the item key of the last item search sent (nil after an
 -- item list). In 0.4.1 a gear deal could not be bought once other items had been searched after it
 -- (Seen); the Sniper reads a gear deal again first unless its own search was the last one.
-local last_read
 function M.last_read_is(item_key)
     return same_item_key(last_read, item_key)
 end
@@ -648,13 +688,13 @@ local function record_view(records, complete, one_version)
     if one_version and has_ending(records[1]) then
         return
     end
-    history.record_view_of(records, state and state.views)
+    history.record_view_of(records, state and state.views, false, state and state.market)
 end
 
 function process_auction(auction, page, total, collector)
     -- a fast mode row only knows the lowest price, which may be a bid: it is not price history
     if not auction.fast then
-        history.process_auction(auction)
+        history.process_auction(auction, state.market)
         if collector then
             history.collect(collector, auction)
         end
@@ -685,7 +725,7 @@ function scan_item_keys(item_keys)
         -- params.no_view: a read that is not a look at the whole item (the Sniper reading one version
         -- of a deal again before it is bought, review H-008) records no day price
         if complete and records and #records > 0 and not state.params.no_view then
-            local key = history.record_view_of(records, state.views, true)
+            local key = history.record_view_of(records, state.views, true, state.market)
             if key then
                 held[item_id] = held[item_id] or {}
                 held[item_id][key] = true
@@ -696,7 +736,7 @@ function scan_item_keys(item_keys)
         left[item_id] = left[item_id] - 1
         if left[item_id] == 0 and not partial[item_id] then
             for key in pairs(held[item_id] or empty) do
-                history.write_view(state.views, key)
+                history.write_view(state.views, key, state.market)
             end
         end
         if timing then
@@ -830,9 +870,10 @@ end
 -- auxForever: one item's auctions, for code running inside a scan (the sniper). They count as
 -- price history like any search.
 function M.read_item(item_key)
+    local market = state and state.market or aux.market
     local records, complete = search(item_key)
     for _, record in ipairs(records or empty) do
-        history.process_auction(record)
+        history.process_auction(record, market)
     end
     record_view(records, complete, true)
     return records
@@ -840,7 +881,7 @@ end
 
 function replicate()
     local scan_state = state
-    local wait = listen({'REPLICATE_ITEM_LIST_UPDATE'})
+    local wait = listen({'REPLICATE_ITEM_LIST_UPDATE'}, nil, REPLICATE_WAIT)
     local t_request = GetTime()
     -- 0.8.2: what the Full scan's parts took, for its closing line (FB-027: measure before guessing)
     local result = {full = {}}
@@ -884,7 +925,7 @@ function replicate()
     --   says how far it is, once per pause (the bar was redrawn for every auction).
     -- - listings the game has not loaded yet are asked about a share at a time, going round, not
     --   all of them every frame
-    local collector = history.new_collector()
+    local collector = history.new_collector(scan_state.market)
     local on_auction, on_progress = state.params.on_auction, state.params.on_progress or pass
     local read = info.replicate_reader()
     local pending, waiting, done = {}, {}, 0
@@ -904,7 +945,7 @@ function replicate()
             key, buyout, units, item_id = read(index)
             if key then
                 if buyout > 0 then
-                    history.process_price(key, buyout, units)
+                    history.process_price(key, buyout, units, scan_state.market)
                     history.collect_price(collector, key, ceil(buyout / units), units)
                 end
                 done = done + 1
@@ -969,16 +1010,17 @@ function replicate()
     local at = GetTime()
     history.finish_collector(collector, #view_handlers > 0 and function(key, flat)
         for _, f in ipairs(view_handlers) do
-            f(at, key, flat)
+            f(at, key, flat, scan_state.market)
         end
     end or nil)
     check_aborted(scan_state)
+    aux.market_data(scan_state.market).last_full_scan = time()
 end
 
 -- auxForever: /aux debug list. Times the item list of the whole auction house without opening any
 -- item, which is what fast mode and the sniper would do: how long it takes and how big it is.
 function M.measure_item_list()
-    if state then
+    if state or previous_requests[false] or (aux.market_visit() and not aux.market_visit().house) then
         aux.print('A search is running; try again when it is done.')
         return
     end

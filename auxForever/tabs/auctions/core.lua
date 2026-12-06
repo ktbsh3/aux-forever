@@ -80,6 +80,11 @@ cancelled = {} -- auction IDs the auction house confirmed cancelled, until the l
 cancelling = {} -- auction ID -> GetTime() when the cancel was sent
 CANCEL_TIMEOUT = 10 -- seconds without an answer before the row goes back to its status
 
+function M.reset_market()
+    aux.wipe(checks)
+    checked_at, checking = nil, nil
+end
+
 local function key_text(item_key)
     return scan.item_key_string(item_key)
 end
