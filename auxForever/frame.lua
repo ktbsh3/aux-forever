@@ -331,6 +331,10 @@ do
             priority = auto and scan.PRIORITY_BACKGROUND or scan.PRIORITY_USER,
             queries = {{blizzard_query = {}}},
             get_all = true,
+            verify_commodities = not auto,
+            on_verify = function(done, total)
+                status_bar:set_text(format('Full scan: verifying commodity prices (%d/%d)...', done, total))
+            end,
             on_scan_start = function()
                 status_bar:update_status(0, 0)
                 -- auxForever (0.5): the server takes several seconds before the list arrives; say

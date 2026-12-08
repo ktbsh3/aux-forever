@@ -2111,8 +2111,9 @@ return function(env)
     data.blackwater.full_scan_log = nil
     h.record_view(rose_key, {300, 10}, 'faction')
     local original_date = h.read_record(rose_key, 'faction').seen
-    local function start()
-      return scan.start{type = 'list', get_all = true, quiet = true, queries = {{blizzard_query = {}}}}
+    local function start(verify)
+      return scan.start{type = 'list', get_all = true, quiet = true, verify_commodities = verify,
+        queries = {{blizzard_query = {}}}}
     end
     G.SlashCmdList.AUX('debug scan raw arm')
     start()
@@ -2146,6 +2147,30 @@ return function(env)
     check('diagnostic item command explains the saved decision and which fields were missing',
       report:find('Market price withheld', 1, true) and report:find('with positive buyout and quantity', 1, true))
     rawset(G.DEFAULT_CHAT_FRAME, 'AddMessage', old_add_message)
+
+    local other, gear = 997015, 997016
+    server.items[other] = {name = 'Scan Test Dust', commodity = true}
+    server.items[gear] = {name = 'Scan Test Sword'}
+    rows[#rows + 1] = {id = other, ready = false, buyout = 5}
+    rows[#rows + 1] = {id = gear, ready = false, buyout = 1}
+    server.listings[rose] = {{price = 650, quantity = 50}, {price = 750, quantity = 100}}
+    server.listings[other] = {{price = 700, quantity = 100}, {price = 900, quantity = 100}}
+    local get_tier = G.C_AuctionHouse.GetCommoditySearchResultInfo
+    G.C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+      if id == other and i == 2 then return nil end
+      return get_tier(id, i)
+    end
+    start(true)
+    env.fire('REPLICATE_ITEM_LIST_UPDATE')
+    check('Full scan finishes its independent verification requests', server:wait(function() return not scan.is_scanning() end, 450))
+    local verification = data.full_scan_log
+    local latest, units = h.today_market(rose_key, 'faction')
+    check('Full scan saves the complete independently verified commodity price and all its units',
+      verification.verified == 1 and verification.results[rose_key] == 'verified' and latest == 650 and units == 150)
+    check('Full scan does not price incomplete commodity responses or guess a gear suffix',
+      verification.verification_attempts == 2 and verification.verification_candidates == 2
+      and h.latest(other .. ':0', 'faction') == nil and h.latest(gear .. ':0', 'faction') == nil)
+    G.C_AuctionHouse.GetCommoditySearchResultInfo = get_tier
     start()
     scan.abort()
     check('diagnostic records where a scan was stopped', data.full_scan_log

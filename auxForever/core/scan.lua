@@ -28,6 +28,8 @@ M.PRIORITY_WATCH = 2      -- Sniper rounds, Live auto-refreshes
 M.PRIORITY_USER = 3       -- explicit Search, Post, Auctions, Buy refresh (default)
 
 local TIMEOUT = 20
+local COMMODITY_VERIFY_LIMIT = 40
+local COMMODITY_VERIFY_SECONDS = 30
 
 local state
 local previous_requests = {}
@@ -182,6 +184,10 @@ function M.full_scan_report(item_id, key)
         format('Market prices: %d saved, %d withheld for incomplete items, %d without a usable price.',
             log.saved, log.partial, log.no_price),
     }
+    if log.verification_attempts then
+        tinsert(lines, format('Commodity searches: %d verified prices saved from %d attempts (%d eligible).',
+            log.verified or 0, log.verification_attempts, log.verification_candidates))
+    end
     if log.unread > 0 then
         tinsert(lines, 'Unread: ' .. unread_summary(log.unread_reasons) .. '.')
         if log.unidentified > 0 then
@@ -194,6 +200,7 @@ function M.full_scan_report(item_id, key)
         local pending = log.unread_by_item[item_id]
         local without_buyout = log.bid_only[item_id]
         local detail = outcome == 'saved' and 'Market price saved.'
+            or outcome == 'verified' and 'Market price saved from a complete commodity search.'
             or outcome == 'partial' and 'Market price withheld because some listings could not be read.'
             or outcome == 'no_price' and 'Collected listings produced no usable market price.'
             or pending and 'No market price saved. Some listings could not be read.'
@@ -356,7 +363,7 @@ function M.end_market()
         for id in pairs(pending.ids) do
             state.listener_ids[id] = nil
         end
-        local full = state.params.get_all == true
+        local full = pending.replicate == true
         previous_requests[full] = pending
         aux.coro_thread(function()
             while not pending.answered() and GetTime() < pending.deadline do
@@ -461,7 +468,7 @@ end
 -- Starts listening for any of the given events before a request is sent; the returned
 -- function waits until one arrives (and passes the optional predicate), the optional stop
 -- function returns true, or the timeout runs out.
-function listen(events, predicate, request_timeout)
+function listen(events, predicate, request_timeout, replicate)
     local received
     local ids = {}
     for _, event in ipairs(events) do
@@ -477,6 +484,7 @@ function listen(events, predicate, request_timeout)
         state.pending_request = {
             ids = ids,
             deadline = GetTime() + request_timeout,
+            replicate = replicate,
             answered = function() return received end,
         }
     end
@@ -500,18 +508,22 @@ end
 -- within a second but cached() reports results, those are used.
 local requests_sent = 0
 
-function request(send, events, match, cached)
+function request(send, events, match, cached, deadline)
     for _ = 1, 3 do
+        if deadline and GetTime() >= deadline then return false end
         requests_sent = requests_sent + 1
         local t_throttle = GetTime()
-        if not wait_throttle() then
+        if not wait_throttle(deadline) then
             timing_add('throttle', GetTime() - t_throttle)
+            if deadline and GetTime() >= deadline then return false end
             state.result = state.result or {}
             state.result.throttled = true
             return false
         end
         timing_add('throttle', GetTime() - t_throttle)
         local t_answer = GetTime()
+        local timeout = deadline and min(TIMEOUT, deadline - t_answer) or TIMEOUT
+        if timeout <= 0 then return false end
         local dropped
         local drop_id = aux.event_listener('AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED', function()
             dropped = true
@@ -525,9 +537,9 @@ function request(send, events, match, cached)
             end)
             state.listener_ids[signal_id] = true
         end
-        local wait = listen(events, match, TIMEOUT)
+        local wait = listen(events, match, timeout)
         send()
-        local received = wait(TIMEOUT, function(elapsed)
+        local received = wait(timeout, function(elapsed)
             return dropped or (cached and elapsed > 1 and cached())
         end)
         aux.kill_listener(drop_id)
@@ -557,10 +569,10 @@ function request(send, events, match, cached)
     return false
 end
 
-function wait_throttle()
-    local t0 = GetTime()
+function wait_throttle(deadline)
+    local expires = min(GetTime() + THROTTLE_TIMEOUT, deadline or math.huge)
     while not C_AuctionHouse.IsThrottledMessageSystemReady() do
-        if GetTime() - t0 >= THROTTLE_TIMEOUT then
+        if GetTime() >= expires then
             return false
         end
         aux.coro_wait()
@@ -704,6 +716,22 @@ local function read_rows(count, get, make)
     return records, missing
 end
 
+-- nil means the first request failed. False means some results arrived but a page is missing.
+local function request_commodity_results(item_key, cached, deadline)
+    local item_id = item_key.itemID
+    local function match(id) return id == item_id end
+    local events = {'COMMODITY_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_ADDED'}
+    if not request(function() C_AuctionHouse.SendSearchQuery(item_key, SEARCH_SORTS, true) end, events, match, cached, deadline) then
+        return nil
+    end
+    while not C_AuctionHouse.HasFullCommoditySearchResults(item_id) do
+        if not request(function() C_AuctionHouse.RequestMoreCommoditySearchResults(item_id) end, events, match, nil, deadline) then
+            return false
+        end
+    end
+    return true
+end
+
 -- Returns the auction records for one item key, or nil if the auction house did not answer, and
 -- whether every auction of the item was read (a failed request for more leaves the view incomplete:
 -- auxForever 0.5, only complete views give a market price).
@@ -719,20 +747,13 @@ function search(item_key)
     local records, complete, rows = {}, true
     if key_info.isCommodity then
         local item_id = item_key.itemID
-        local function match(id) return id == item_id end
-        local events = {'COMMODITY_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_ADDED'}
         local function cached()
             return C_AuctionHouse.HasFullCommoditySearchResults(item_id) or C_AuctionHouse.GetCommoditySearchResultsQuantity(item_id) > 0
         end
-        if not request(function() C_AuctionHouse.SendSearchQuery(item_key, SEARCH_SORTS, true) end, events, match, cached) then
+        complete = request_commodity_results(item_key, cached)
+        if complete == nil then
             note_unread()
             return
-        end
-        while not C_AuctionHouse.HasFullCommoditySearchResults(item_id) do
-            if not request(function() C_AuctionHouse.RequestMoreCommoditySearchResults(item_id) end, events, match) then
-                complete = false
-                break
-            end
         end
         rows = function()
             return read_rows(C_AuctionHouse.GetNumCommoditySearchResults(item_id), function(i)
@@ -1007,6 +1028,69 @@ function M.read_item(item_key)
     return records
 end
 
+-- Rank by the number of readable buyout rows, so active commodities get checked first.
+local function commodity_verification_candidates(collector)
+    local candidates, visited = {}, 0
+    for id in pairs(collector.partial) do
+        local item_key = type(id) == 'number' and id > 0 and C_AuctionHouse.MakeItemKey(id)
+        local details = item_key and C_AuctionHouse.GetItemKeyInfo(item_key)
+        if type(details) == 'table' and details.isCommodity == true then
+            local flat = collector.items[id .. ':0']
+            tinsert(candidates, {key = item_key, rows = flat and #flat or 0})
+        end
+        visited = visited + 1
+        aux.coro_slice(visited, 100)
+    end
+    sort(candidates, function(a, b)
+        if a.rows ~= b.rows then return a.rows > b.rows end
+        return a.key.itemID < b.key.itemID
+    end)
+    return candidates
+end
+
+local function verify_commodity_prices(candidates, scan_state, log)
+    local deadline = GetTime() + COMMODITY_VERIFY_SECONDS
+    local limit = min(#candidates, COMMODITY_VERIFY_LIMIT)
+    log.verification_attempts, log.verification_candidates, log.verified = 0, #candidates, 0
+    for i = 1, limit do
+        if GetTime() >= deadline or is_throttled() then break end
+        do (scan_state.params.on_verify or pass)(i, limit) end
+        check_aborted(scan_state)
+        local item_key = candidates[i].key
+        local id = item_key.itemID
+        last_read = item_key
+        log.verification_attempts = i
+        -- Require a fresh response and all its tiers. This pass never writes values from replication.
+        if request_commodity_results(item_key, nil, deadline) then
+            local flat = {}
+            local valid, units = true, 0
+            for index = 1, C_AuctionHouse.GetNumCommoditySearchResults(id) do
+                local tier = C_AuctionHouse.GetCommoditySearchResultInfo(id, index)
+                if type(tier) ~= 'table' or tier.itemID ~= id
+                   or type(tier.quantity) ~= 'number' or tier.quantity < 1 or tier.quantity >= math.huge
+                   or tier.quantity ~= floor(tier.quantity)
+                   or type(tier.unitPrice) ~= 'number' or tier.unitPrice < 1 or tier.unitPrice >= math.huge
+                   or tier.unitPrice ~= floor(tier.unitPrice) then
+                    valid = false
+                    break
+                end
+                -- Use the whole tier quantity, including the player's listings.
+                tinsert(flat, tier.unitPrice)
+                tinsert(flat, tier.quantity)
+                units = units + tier.quantity
+            end
+            local key = id .. ':0'
+            if valid and units > 0 and units == C_AuctionHouse.GetCommoditySearchResultsQuantity(id)
+               and history.record_view(key, flat, scan_state.market) then
+                log.verified = log.verified + 1
+                log.saved = log.saved + 1
+                if log.results[key] == 'partial' then log.partial = log.partial - 1 end
+                log.results[key] = 'verified'
+            end
+        end
+    end
+end
+
 function replicate()
     local scan_state = state
     local market_data = aux.market_data(scan_state.market)
@@ -1023,7 +1107,7 @@ function replicate()
     end
     local raw_dump = scan_state.raw_dump
     local get_count = raw_dump and raw_dump.get_count or C_AuctionHouse.GetNumReplicateItems
-    local wait = listen({'REPLICATE_ITEM_LIST_UPDATE'}, nil, REPLICATE_WAIT)
+    local wait = listen({'REPLICATE_ITEM_LIST_UPDATE'}, nil, REPLICATE_WAIT, true)
     local t_request = GetTime()
     -- 0.8.2: what the Full scan's parts took, for its closing line (FB-027: measure before guessing)
     local result = {full = {}}
@@ -1074,7 +1158,7 @@ function replicate()
     local collector = history.new_collector(scan_state.market)
     local on_auction, on_progress = state.params.on_auction, state.params.on_progress or pass
     local read = info.replicate_reader(raw_dump)
-    local pending, waiting, pending_reasons = {}, {}, {}
+    local pending, waiting, pending_reasons, requested = {}, {}, {}, {}
     local function without_buyout(item_id)
         log.without_buyout = log.without_buyout + 1
         log.bid_only[item_id] = true
@@ -1110,9 +1194,12 @@ function replicate()
         if first then
             pending[index] = item_id or true
             tinsert(waiting, index)
-            if item_id then
-                info.request_item(item_id)
-            end
+        elseif pending[index] == true and item_id then
+            pending[index] = item_id
+        end
+        if item_id and not requested[item_id] then
+            requested[item_id] = true
+            info.request_item(item_id)
         end
         return false
     end
@@ -1155,6 +1242,21 @@ function replicate()
         on_progress(log.read, count)
         check_aborted(scan_state)
     end
+    if #waiting > 0 then
+        if raw_dump then raw_dump.mark('final_retry', count) end
+        for i, index in ipairs(waiting) do
+            if take(index) then
+                pending[index], pending_reasons[index] = nil, nil
+            end
+            if aux.coro_due(i, 100) then
+                on_progress(log.read, count)
+                check_aborted(scan_state)
+                aux.coro_wait()
+            end
+        end
+        on_progress(log.read, count)
+        check_aborted(scan_state)
+    end
     result.full.items = GetTime() - t1
     result.full.recorded = log.read
     -- An item with unread auctions has no complete market view.
@@ -1175,6 +1277,13 @@ function replicate()
             reasons[reason] = (reasons[reason] or 0) + 1
         end
     end
+    local candidates
+    if scan_state.params.verify_commodities and next(collector.partial) then
+        log.phase = 'finding commodities to verify'
+        candidates = commodity_verification_candidates(collector)
+        check_aborted(scan_state)
+    end
+    log.phase = 'saving prices'
     local at = GetTime()
     history.finish_collector(collector, #view_handlers > 0 and function(key, flat)
         for _, f in ipairs(view_handlers) do
@@ -1186,10 +1295,19 @@ function replicate()
     end)
     check_aborted(scan_state)
     market_data.last_full_scan = time()
+    if candidates then
+        if raw_dump then raw_dump.mark('replication_finished', count) end
+        log.phase = 'verifying commodities'
+        verify_commodity_prices(candidates, scan_state, log)
+        check_aborted(scan_state)
+    end
     finish_full_scan_log(scan_state, count == 0 and 'empty response' or log.unread > 0 and 'completed with unread auctions' or 'completed')
     if not state.params.quiet and (log.unread > 0 or log.saved == 0) then
         aux.print(format('Full scan diagnostics: %d market prices saved, %d unread auctions. See /aux debug scan.',
             log.saved, log.unread))
+        if log.verified and log.verified > 0 then
+            aux.print(format('Recovered %d commodity prices from complete item searches.', log.verified))
+        end
     end
 end
 
