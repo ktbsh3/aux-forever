@@ -101,6 +101,69 @@ function M.new_timing()
         browse = 0, answer = 0, throttle = 0, item_data = 0, slow = {}, requests = 0, signal = 0, cached_signal = 0}
 end
 
+local unread_reasons = {
+    {'no_item_id', 'missing item ID'},
+    {'incomplete', 'incomplete auction data without positive buyout and quantity'},
+    {'incomplete_with_buyout', 'incomplete auction data with positive buyout and quantity'},
+    {'item_data', 'client item data unavailable'},
+}
+
+local function unread_summary(counts)
+    local parts = {}
+    for _, reason in ipairs(unread_reasons) do
+        local count = counts[reason[1]]
+        if count then tinsert(parts, count .. ' ' .. reason[2]) end
+    end
+    return table.concat(parts, ', ')
+end
+
+local function finish_full_scan_log(scan_state, outcome, message)
+    local log = scan_state.full_scan_log
+    if log then
+        log.outcome, log.finished_at = outcome, time()
+        if message then log.error = strsub(tostring(message), 1, 180) end
+    end
+end
+
+function M.full_scan_report(item_id, key)
+    local faction = aux.market_data('faction').full_scan_log
+    local blackwater = aux.market_data('blackwater').full_scan_log
+    local log = state and state.full_scan_log or faction
+    if not (state and state.full_scan_log) and blackwater and (not log or blackwater.started_at > log.started_at) then
+        log = blackwater
+    end
+    if not log then return {'No Full scan diagnostics yet. Run a Full scan first.'} end
+    local label = log.market == 'blackwater' and 'Blackwater' or aux.faction_label()
+    local lines = {
+        format('Full scan debug (%s, %s): %s at %s.', label, date('%Y-%m-%d %H:%M:%S', log.started_at), log.outcome, log.phase),
+        format('Rows: %d received, %d read, %d with buyouts, %d without buyouts, %d unread.',
+            log.total, log.read, log.read - log.without_buyout, log.without_buyout, log.unread),
+        format('Market prices: %d saved, %d withheld for incomplete items, %d without a usable price.',
+            log.saved, log.partial, log.no_price),
+    }
+    if log.unread > 0 then
+        tinsert(lines, 'Unread: ' .. unread_summary(log.unread_reasons) .. '.')
+        if log.unidentified > 0 then
+            tinsert(lines, format('%d unread rows had no item ID on the first read and could not be matched to an item.', log.unidentified))
+        end
+    end
+    if log.error then tinsert(lines, log.error) end
+    if item_id then
+        local outcome = log.results[key]
+        local pending = log.unread_by_item[item_id]
+        local without_buyout = log.bid_only[item_id]
+        local detail = outcome == 'saved' and 'Market price saved.'
+            or outcome == 'partial' and 'Market price withheld because some listings could not be read.'
+            or outcome == 'no_price' and 'Collected listings produced no usable market price.'
+            or pending and 'No market price saved. Some listings could not be read.'
+            or without_buyout and 'No market price saved for this item version. Listings without buyouts were read for this ID.'
+            or 'No market price recorded for this item version in this scan.'
+        tinsert(lines, format('Item %d (%s): %s', item_id, key, detail))
+        if pending then tinsert(lines, 'Unread for this item ID: ' .. unread_summary(pending) .. '.') end
+    end
+    return lines
+end
+
 local function timing_finish(stopped)
     if timing then
         for _, line in ipairs(timing_report(timing, GetTime() - timing.t0, stopped)) do
@@ -227,9 +290,10 @@ function M.start(params)
         -- background scans (Sniper rounds, the Auctions tab's price check) set quiet: no chat lines
         timing = aux.account_data.debug_timing and not params.quiet and new_timing() or nil
         scan()
-    end, function()
+    end, function(message)
         -- an error stopped the scan: end it as if stopped, so nothing waits for it forever
         if state and state == scan_state then
+            finish_full_scan_log(scan_state, 'error', message)
             for id in pairs(state.listener_ids) do
                 aux.kill_listener(id)
             end
@@ -266,6 +330,7 @@ end
 
 function M.abort()
     if state then
+        finish_full_scan_log(state, 'stopped')
         aux.coro_kill(state.id)
         for id in pairs(state.listener_ids) do
             aux.kill_listener(id)
@@ -903,6 +968,14 @@ end
 
 function replicate()
     local scan_state = state
+    local market_data = aux.market_data(scan_state.market)
+    local log = {
+        market = scan_state.market, started_at = time(), outcome = 'running', phase = 'waiting for the auction house',
+        total = 0, read = 0, without_buyout = 0, unread = 0, unidentified = 0,
+        saved = 0, partial = 0, no_price = 0, results = {}, bid_only = {},
+        unread_reasons = {}, unread_by_item = {},
+    }
+    scan_state.full_scan_log, market_data.full_scan_log = log, log
     local wait = listen({'REPLICATE_ITEM_LIST_UPDATE'}, nil, REPLICATE_WAIT)
     local t_request = GetTime()
     -- 0.8.2: what the Full scan's parts took, for its closing line (FB-027: measure before guessing)
@@ -921,10 +994,12 @@ function replicate()
     end)
     if not answered then
         result.full.failed = true
+        finish_full_scan_log(scan_state, 'timed out')
         aux.print(format('Full scan: the auction house did not answer within %d minutes, so nothing was recorded. It may be busy, or a Full scan ran recently (a Full scan by another addon counts too). The Full scan button lights up again 15 minutes after this try.', REPLICATE_WAIT / 60))
         return
     end
     result.full.server = GetTime() - t_request
+    log.phase = 'receiving auctions'
     -- the list can arrive in several parts; wait until it stops growing
     local t_arriving = GetTime()
     local count, t0 = C_AuctionHouse.GetNumReplicateItems(), GetTime()
@@ -936,6 +1011,7 @@ function replicate()
     end
     result.full.arriving = GetTime() - t_arriving
     result.full.auctions = count
+    log.total, log.phase = count, 'reading auctions'
     local t_reading = GetTime()
 
     -- auxForever (0.5): each item's prices are gathered while the list is read and recorded once at
@@ -950,16 +1026,21 @@ function replicate()
     local collector = history.new_collector(scan_state.market)
     local on_auction, on_progress = state.params.on_auction, state.params.on_progress or pass
     local read = info.replicate_reader()
-    local pending, waiting, done = {}, {}, 0
+    local pending, waiting, pending_reasons = {}, {}, {}
+    local function without_buyout(item_id)
+        log.without_buyout = log.without_buyout + 1
+        log.bid_only[item_id] = true
+    end
     -- reads one listing; false while the game has not loaded it
     local function take(index, first)
-        local item_id
+        local item_id, reason
         if on_auction then
             local record
-            record, item_id = info.replicate_record(index)
+            record, item_id, reason = info.replicate_record(index)
             if record then
                 process_auction(record, nil, count, collector)
-                done = done + 1
+                if (record.buyout_price or 0) <= 0 then without_buyout(record.item_id) end
+                log.read = log.read + 1
                 return true
             end
         else
@@ -969,12 +1050,15 @@ function replicate()
                 if buyout > 0 then
                     history.process_price(key, buyout, units, scan_state.market)
                     history.collect_price(collector, key, ceil(buyout / units), units)
+                else
+                    without_buyout(item_id)
                 end
-                done = done + 1
+                log.read = log.read + 1
                 return true
             end
-            item_id = buyout -- read returns nil and the item ID
+            item_id, reason = buyout, units
         end
+        pending_reasons[index] = reason
         if first then
             pending[index] = item_id or true
             tinsert(waiting, index)
@@ -988,15 +1072,16 @@ function replicate()
         take(index, true)
         check_aborted(scan_state)
         if aux.coro_due(index, 100) then
-            on_progress(done, count)
+            on_progress(log.read, count)
             check_aborted(scan_state)
             aux.coro_wait()
         end
     end
-    on_progress(done, count)
+    on_progress(log.read, count)
     check_aborted(scan_state)
     result.full.reading = GetTime() - t_reading
     -- items the client had not cached yet
+    log.phase = 'retrying unread auctions'
     local t1 = GetTime()
     local at_index = 1
     while #waiting > 0 and GetTime() - t1 < 30 do
@@ -1007,7 +1092,7 @@ function replicate()
             end
             local index = waiting[at_index]
             if take(index) then
-                pending[index] = nil
+                pending[index], pending_reasons[index] = nil, nil
                 waiting[at_index] = waiting[#waiting]
                 waiting[#waiting] = nil
             else
@@ -1018,15 +1103,27 @@ function replicate()
                 break
             end
         end
-        on_progress(done, count)
+        on_progress(log.read, count)
         check_aborted(scan_state)
     end
     result.full.items = GetTime() - t1
-    result.full.recorded = done
-    -- an item with auctions that never loaded was not seen completely: no market price for it
-    for _, item_id in pairs(pending) do
-        if item_id ~= true then
+    result.full.recorded = log.read
+    -- An item with unread auctions has no complete market view.
+    log.phase = 'saving prices'
+    for index, item_id in pairs(pending) do
+        local reason = pending_reasons[index]
+        log.unread = log.unread + 1
+        log.unread_reasons[reason] = (log.unread_reasons[reason] or 0) + 1
+        if item_id == true then
+            log.unidentified = log.unidentified + 1
+        else
             collector.partial[item_id] = true
+            local reasons = log.unread_by_item[item_id]
+            if not reasons then
+                reasons = {}
+                log.unread_by_item[item_id] = reasons
+            end
+            reasons[reason] = (reasons[reason] or 0) + 1
         end
     end
     local at = GetTime()
@@ -1034,9 +1131,17 @@ function replicate()
         for _, f in ipairs(view_handlers) do
             f(at, key, flat, scan_state.market)
         end
-    end or nil)
+    end or nil, function(key, outcome)
+        log[outcome] = log[outcome] + 1
+        log.results[key] = outcome
+    end)
     check_aborted(scan_state)
-    aux.market_data(scan_state.market).last_full_scan = time()
+    market_data.last_full_scan = time()
+    finish_full_scan_log(scan_state, count == 0 and 'empty response' or log.unread > 0 and 'completed with unread auctions' or 'completed')
+    if not state.params.quiet and (log.unread > 0 or log.saved == 0) then
+        aux.print(format('Full scan diagnostics: %d market prices saved, %d unread auctions. See /aux debug scan.',
+            log.saved, log.unread))
+    end
 end
 
 -- auxForever: /aux debug list. Times the item list of the whole auction house without opening any

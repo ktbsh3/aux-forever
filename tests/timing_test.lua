@@ -2078,6 +2078,79 @@ return function(env)
     server:restore()
   end)
 
+  try('Full scan diagnostics explain missing market prices', function()
+    local a, h, scan, info = module('aux'), module('aux.core.history'), module('aux.core.scan'), module('aux.util.info')
+    local server = new_server(env)
+    local rose, good, bid, uncached = 997011, 997012, 997013, 997014
+    local rose_key, good_key, bid_key = rose .. ':0', good .. ':0', bid .. ':0'
+    server.items[rose] = {name = 'Scan Test Rosecap', commodity = true}
+    server.items[good] = {name = 'Scan Test Cloth', commodity = true}
+    server.items[bid] = {name = 'Scan Test Ring'}
+    server:install()
+
+    local rows = {
+      {id = rose, ready = true, buyout = 2000},
+      {id = rose, ready = false, buyout = 3000},
+      {id = good, ready = true, buyout = 4400},
+      {id = bid, ready = true, buyout = 0},
+      {id = uncached, ready = true, buyout = 5000},
+      {ready = false},
+    }
+    rawset(G.C_AuctionHouse, 'ReplicateItems', function() end)
+    rawset(G.C_AuctionHouse, 'GetNumReplicateItems', function() return #rows end)
+    rawset(G.C_AuctionHouse, 'GetReplicateItemInfo', function(index)
+      local row = rows[index + 1]
+      return 'Scan Test', 1, 10, 1, true, 1, nil, 0, 0, row.buyout, 0, false, nil, 'Seller', nil, 0, row.id, row.ready
+    end)
+    rawset(G.C_AuctionHouse, 'GetReplicateItemLink', function(index) return server:link(rows[index + 1].id) end)
+    local data = a.faction_data
+    local previous_log, previous_blackwater_log = data.full_scan_log, data.blackwater.full_scan_log
+    local previous_cooldown, previous_scan = a.account_data.replicate_time, data.last_full_scan
+    data.blackwater.full_scan_log = nil
+    h.record_view(rose_key, {300, 10}, 'faction')
+    local original_date = h.read_record(rose_key, 'faction').seen
+    local function start()
+      return scan.start{type = 'list', get_all = true, quiet = true, queries = {{blizzard_query = {}}}}
+    end
+    start()
+    env.fire('REPLICATE_ITEM_LIST_UPDATE')
+    check('diagnostic test scan finishes its retry wait', server:wait(function() return not scan.is_scanning() end, 450))
+    local log = data.full_scan_log
+    check('diagnostic counts rows, buyouts and committed price records', log and log.total == 6 and log.read == 3
+      and log.without_buyout == 1 and log.unread == 3 and log.saved == 1 and log.partial == 1)
+    check('diagnostic separates incomplete rows with buyouts, missing item data and unidentified rows', log
+      and log.unread_reasons.incomplete_with_buyout == 1 and log.unread_reasons.item_data == 1
+      and log.unread_reasons.no_item_id == 1 and log.unidentified == 1)
+    check('diagnostic leaves Rosecap market price and timestamp intact and still records its daily low',
+      h.latest(rose_key, 'faction') == 300 and h.read_record(rose_key, 'faction').seen == original_date
+      and h.market_value(rose_key, 'faction') == 200 and h.latest(good_key, 'faction') == 440)
+    check('diagnostic can distinguish a written item and a bid-only item', log and log.results[good_key] == 'saved'
+      and log.bid_only[bid] and h.latest(bid_key, 'faction') == nil)
+    local chat = {}
+    local old_add_message = rawget(G.DEFAULT_CHAT_FRAME, 'AddMessage')
+    rawset(G.DEFAULT_CHAT_FRAME, 'AddMessage', function(_, line) chat[#chat + 1] = line end)
+    G.SlashCmdList.AUX('debug scan Scan Test Rosecap')
+    local report = table.concat(chat, ' ')
+    check('diagnostic item command explains the saved decision and which fields were missing',
+      report:find('Market price withheld', 1, true) and report:find('with positive buyout and quantity', 1, true))
+    rawset(G.DEFAULT_CHAT_FRAME, 'AddMessage', old_add_message)
+    start()
+    scan.abort()
+    check('diagnostic records where a scan was stopped', data.full_scan_log
+      and data.full_scan_log.outcome == 'stopped' and data.full_scan_log.phase == 'waiting for the auction house')
+
+    for _, key in ipairs{rose_key, good_key, bid_key} do data.history[key] = nil end
+    for _, id in ipairs{rose, good, bid} do a.account_data.items[id] = nil end
+    a.account_data.item_ids['scan test rosecap'] = nil
+    a.account_data.item_ids['scan test cloth'] = nil
+    a.account_data.replicate_time, data.last_full_scan = previous_cooldown, previous_scan
+    data.full_scan_log, data.blackwater.full_scan_log = previous_log, previous_blackwater_log
+    for _, api in ipairs{'ReplicateItems', 'GetNumReplicateItems', 'GetReplicateItemInfo', 'GetReplicateItemLink'} do
+      rawset(G.C_AuctionHouse, api, nil)
+    end
+    server:restore()
+  end)
+
   try('Blackwater: Sniper searches local listings for faction resale', function()
     local a, h, sniper = module('aux'), module('aux.core.history'), module('aux.tabs.sniper')
     local server = new_server(env)

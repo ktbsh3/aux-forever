@@ -71,6 +71,22 @@ function SlashCmdList.AUX(command)
         else
             scan.measure_item_list()
         end
+    elseif arguments[1] == 'debug' and arguments[2] == 'scan' then
+        local target = strmatch(command, '^%s*debug%s+scan%s*(.-)%s*$')
+        local item_id, key
+        if target ~= '' then
+            if strfind(target, 'item:', 1, true) then
+                item_id, key = info.parse_link(target), info.link_price_key(target)
+            else
+                item_id = target:match('^%d+$') and tonumber(target) or info.split_ending(target)
+                if item_id then key = info.price_key(item_id, target) end
+            end
+            if not item_id or item_id <= 0 then
+                aux.print('Usage: /aux debug scan [exact item name, item link, or item ID]')
+                return
+            end
+        end
+        for _, line in ipairs(scan.full_scan_report(item_id, key)) do aux.print(line) end
     elseif arguments[1] == 'price' then
         -- auxForever (0.5): /aux price <item link or exact name>
         local target = strmatch(command, '^%s*price%s+(.-)%s*$') or ''
@@ -314,6 +330,7 @@ function SlashCmdList.AUX(command)
 		aux.print('- clear inventory')
 		aux.print('- debug [' .. status(aux.account_data.debug_timing) .. '] (search timing log)')
 		aux.print('- debug list (times the item list of the whole auction house)')
+		aux.print('- debug scan [item] (Full scan price diagnostics)')
 		aux.print('- memory (how much memory aux uses)')
 		aux.print('- price <item> (what aux has recorded for an item)')
         aux.print('- clear post')

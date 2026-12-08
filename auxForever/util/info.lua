@@ -336,16 +336,23 @@ function M.set_commodity_count(record, count)
     signatures(record)
 end
 
+local function replicate_unread_reason(count, buyout_price)
+    if type(count) == 'number' and count > 0 and type(buyout_price) == 'number' and buyout_price > 0 then
+        return 'incomplete_with_buyout'
+    end
+    return 'incomplete'
+end
+
 -- One listing from a full scan (C_AuctionHouse.GetReplicateItemInfo, 0-based index)
 function M.replicate_record(index)
     local name, texture, count, quality, usable, level, _, min_bid, min_increment, buyout_price, bid_amount, high_bidder, _, owner, _, sale_status, item_id, has_all_info = C_AuctionHouse.GetReplicateItemInfo(index)
     if not has_all_info or not item_id then
-        return nil, item_id
+        return nil, item_id, item_id and replicate_unread_reason(count, buyout_price) or 'no_item_id'
     end
     local link = C_AuctionHouse.GetReplicateItemLink(index)
     local record = new_record(item_id, link, count)
     if not record then
-        return nil, item_id
+        return nil, item_id, 'item_data'
     end
     set_prices(record, bid_amount > 0 and bid_amount + min_increment or min_bid, bid_amount, buyout_price)
     record.min_increment = min_increment
@@ -369,12 +376,12 @@ function M.replicate_reader()
     return function(index)
         local _, _, count, _, _, _, _, _, _, buyout_price, _, _, _, _, _, _, item_id, has_all_info = C_AuctionHouse.GetReplicateItemInfo(index)
         if not has_all_info or not item_id then
-            return nil, item_id
+            return nil, item_id, item_id and replicate_unread_reason(count, buyout_price) or 'no_item_id'
         end
         local of_item = keys[item_id]
         if not of_item then
             if not GetItemInfo(item_id) then
-                return nil, item_id
+                return nil, item_id, 'item_data'
             end
             learn_item(item_id)
             of_item = {}

@@ -535,6 +535,7 @@ function M.record_view(item_key, flat, house)
 	write_record(item_key, record, house)
 	local mins = today_min_table(house)
 	mins[item_key] = record.low
+	return true
 end
 
 -- A complete view from auction records (one item's search results). views (0.8), when given, keeps
@@ -864,17 +865,19 @@ function M.collect_price(collector, key, unit_price, units)
 	tinsert(flat, units)
 end
 
--- must run inside a coroutine (it yields). each(key, flat), optional, sees every complete item's
--- prices before they are recorded (0.8.2: the Sniper's markets from a Full scan)
-function M.finish_collector(collector, each)
+-- each(key, flat) sees prices before writing. on_result(key, outcome) observes the result.
+-- This loop may yield to the game between items.
+function M.finish_collector(collector, each, on_result)
 	local done = 0
 	for key, flat in pairs(collector.items) do
+		local outcome = 'partial'
 		if not collector.partial[tonumber(strmatch(key, '^%d+'))] then
 			if each then
 				each(key, flat)
 			end
-			record_view(key, flat, collector.market)
+			outcome = record_view(key, flat, collector.market) and 'saved' or 'no_price'
 		end
+		if on_result then on_result(key, outcome) end
 		done = done + 1
 		-- by the clock (0.8.2.1, R-07): 200 items a frame made single long frames at the end of a
 		-- Full scan
