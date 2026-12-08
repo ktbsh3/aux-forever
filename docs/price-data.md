@@ -15,6 +15,9 @@ daily lows, usual prices, age, Full scan freshness and cleanup. The client's Ful
 uses the existing account timer. Auto Full scan waits for a market selection, and a faction
 Companion snapshot only suppresses it at the faction house.
 
+Item tooltips show both markets everywhere when auction-price lines are enabled. Each group
+shows its own age and says **No price history** when the item has no recorded price there.
+
 Crafting estimates and posting suggestions use the open market. Closing the auction house restores
 faction estimates. Remembered bids and buyouts are market-specific. Duration and item visibility are
 shared. `AuxForeverAPI` always returns faction prices, including eligible Companion prices.

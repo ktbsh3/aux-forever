@@ -206,12 +206,10 @@ end
 
 local function auction_prices(tooltip, item_key, quantity, house, heading)
     local latest, age, age_seconds = history.latest(item_key, house)
-    if heading then
-        tooltip:AddLine(heading, aux.color.accent.background())
-        if not latest then
-            tooltip:AddLine('No price history', aux.color.label.disabled())
-            return
-        end
+    tooltip:AddLine(heading, aux.color.accent.background())
+    if not latest then
+        tooltip:AddLine('No price history', aux.color.label.disabled())
+        return
     end
     local value = history.value(item_key, house)
     local coins = settings.money_icons and GetCoinTextureString or money.to_string2
@@ -220,12 +218,12 @@ local function auction_prices(tooltip, item_key, quantity, house, heading)
         -- on the Value line, "Value: 2s (67%)  42m", as the Search tab's % Hist. Value column
         -- and in its colors, instead of a "usually 3s" line under it. Its switch is "% of usual".
         local share = ''
-        if latest and settings.usually ~= false and value and value > 0 then
+        if settings.usually ~= false and value and value > 0 then
             share = ' (' .. gui.percentage_historical(aux.round(latest / value * 100)) .. ')'
         end
         -- (0.8.2 build 6, Tyler: "I dont want to put shift instructions in the tooltip": the
         -- "Shift for 20" hint of build 1 is gone; Shift still shows a stack's prices)
-        tooltip:AddLine('Value: ' .. (latest and coins(latest * quantity) .. share .. age_suffix(age, age_seconds) or UNKNOWN), aux.color.tooltip.value())
+        tooltip:AddLine('Value: ' .. (coins(latest * quantity) .. share .. age_suffix(age, age_seconds)), aux.color.tooltip.value())
     end
     if settings.daily then
         local market_value = history.market_value(item_key, house)
@@ -292,12 +290,8 @@ function extend_tooltip(tooltip, link, quantity, data)
     -- 0.8: gear is priced per ending, which on Forever only the name tells (info.price_key)
     local item_key = info.link_price_key(link)
     if auctionable and (settings.value or settings.daily) then
-        if aux.market == 'blackwater' then
-            auction_prices(tooltip, item_key, quantity, 'blackwater', 'Blackwater')
-            auction_prices(tooltip, item_key, quantity, 'faction', aux.faction_label())
-        else
-            auction_prices(tooltip, item_key, quantity, 'faction')
-        end
+        auction_prices(tooltip, item_key, quantity, 'blackwater', 'Blackwater')
+        auction_prices(tooltip, item_key, quantity, 'faction', aux.faction_label())
     end
 
     -- auxForever (0.8, FB-020): a Waylaid Crate lists its bundles and what each costs. Its tooltip

@@ -10,6 +10,9 @@ build-by-build log are there).
 
 ## Start here (next session)
 
+**Blackwater tooltips (2026-12-07):** enabled auction-price lines show both markets in eligible
+item tooltips, including away from the auction house.
+
 **Blackwater Sniper follow-up (2026-12-07):** the faction tooltip's **Value** caps the resale
 estimate for two hours, even when only one cheap faction listing was observed. Regular Full
 searches at faction auctioneers also supply recent market observations. The Blue Firework test

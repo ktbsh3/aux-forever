@@ -1976,9 +1976,12 @@ return function(env)
     a.market_change_button:Click()
     a.market_blackwater_button:Click()
     check('Blackwater bid and buyout still remembered', post.read_settings(key).buyout_price == 18 and post.read_settings(key).start_price == 10)
+    sample(23, 12 * 60, 'blackwater')
+    local both_prices = tooltip()
     env.fire('AUCTION_HOUSE_CLOSED')
-    check('closing restores faction tooltip and crafting', not tooltip():find('Horde') and not tooltip():find('Blackwater')
-      and search.recipe_usual_cost(recipe) == 195)
+    check('closing keeps both tooltip prices and restores faction crafting',
+      both_prices:find('Blackwater\nValue: 0%.23') and both_prices:find('Horde\nValue: 0%.65')
+      and tooltip() == both_prices and search.recipe_usual_cost(recipe) == 195)
     npc, group = 998765, nil
     local auto = a.account_data.auto_full_scan
     a.account_data.auto_full_scan = true
@@ -2002,6 +2005,7 @@ return function(env)
     group = side
     env.fire('AUCTION_HOUSE_SHOW')
     check('faction auctioneer recognized without target', a.market == 'faction' and not a.market_prompt:IsShown())
+    check('a faction auctioneer shows both tooltip prices', tooltip() == both_prices)
     a.account_data.auto_full_scan = auto
     rawset(a, 'start_full_scan', nil)
     a.faction_data.auctioneers['15677'], a.faction_data.auctioneers['998765'] = nil, nil

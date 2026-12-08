@@ -6,6 +6,11 @@ CurseForge file's changelog box.
 A change that comes from a player's feedback credits them by in-game name at the end of its line:
 "(suggested by Darkhorse)" or "(reported by Darkhorse)". Who to credit is in `docs/feedback.md`.
 
+## Blackwater tooltips (2026-12-07)
+
+- Item tooltips now show both Blackwater and faction prices everywhere when auction-price lines
+  are enabled.
+
 ## Blackwater local follow-up (2026-12-07)
 
 - Blackwater's Sniper caps its resale estimate at the faction tooltip's **Value** for two hours.

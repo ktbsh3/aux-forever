@@ -22,7 +22,7 @@ Use `auxForever-blackwater.zip`. Extract it into `Interface\AddOns` and type `/r
    **Blackwater**.
 4. Search **Linen Cloth/exact** on **Full** at Booty Bay. Point the mouse at Linen Cloth in your bags.
    **Blackwater** should appear above **Horde** or **Alliance**. Blackwater should show the newer age.
-   Close the auction house and hover again to see the usual faction-only display.
+   Close the auction house and hover again. Both price groups should still appear.
 5. At Booty Bay, click **Change market** in the footer while a search is running. Choose **Faction**.
    The search should stop and the footer should switch. Use **Change market** to choose **Blackwater**
    again. Close and reopen the same auctioneer to check that the choice sticks.
