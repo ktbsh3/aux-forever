@@ -10,6 +10,11 @@ build-by-build log are there).
 
 ## Start here (next session)
 
+**Blackwater Sniper follow-up (2026-12-07):** regular Full searches at faction auctioneers now
+supply recent market prices for Blackwater resale checks. The Blue Firework screenshot showed the
+39s usual price used against a 9s 99c listing while the tooltip showed a recent Horde price of 1s.
+The test covers a 1s faction price with enough stock to count and a single cheap listing.
+
 **Local Blackwater build (2026-12-06, branch `codex/blackwater-pricing`):** separate saved prices,
 posting bids and buyouts, and scan freshness. The existing Sniper compares Blackwater listings with
 faction prices. Booty Bay recognition and real client behavior still need the short checks in

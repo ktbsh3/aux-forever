@@ -27,6 +27,11 @@ Use `auxForever-blackwater.zip`. Extract it into `Interface\AddOns` and type `/r
    The search should stop and the footer should switch. Use **Change market** to choose **Blackwater**
    again. Close and reopen the same auctioneer to check that the choice sticks.
 
+**Sniper follow-up (2026-12-07).** At a faction auctioneer, run a **Full** search for
+**Blue Firework/exact**. If several sellers or a group of listings establish a faction price well
+below Blackwater's, start the **Sniper** at Blackwater within 15 minutes. A Blackwater listing like
+9s 99c should drop out when the faction market is around 1s.
+
 ## 0.10.0.1 build 2 (released 2026-12-02, 7/7 tested pass, Step 6 audited)
 
 Built 2026-12-02 (Gemini Neon): final hotfix candidate combining `build 1` (granular scan ages

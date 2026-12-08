@@ -6,6 +6,11 @@ CurseForge file's changelog box.
 A change that comes from a player's feedback credits them by in-game name at the end of its line:
 "(suggested by Darkhorse)" or "(reported by Darkhorse)". Who to credit is in `docs/feedback.md`.
 
+## Blackwater local follow-up (2026-12-07)
+
+- Regular Full searches at faction auctioneers can now lower the Sniper's resale estimate at
+  Blackwater when enough recent listings support the lower price.
+
 ## Blackwater local build (2026-12-06)
 
 - Blackwater tooltips show Blackwater and faction prices with their own scan ages. **Change market**

@@ -44,6 +44,7 @@ local known = {} -- item key text -> the lowest price already judged
 local markets = {}
 -- Faction reads remain usable at Blackwater until the ordinary 15-minute expiry.
 local faction_reads = {}
+local faction_searches = {}
 MARKET_MEMORY = 15 * 60 -- seconds a read market is trusted for that
 local seen_items = {} -- during a round: item key text -> lowest price on the list
 -- 0.8.2 build 2 (FB-036, Swiftwren's Invoker's Cord): during a round, item ID -> the list's entry for
@@ -190,6 +191,11 @@ function M.market_now(records)
     return rest_market(cheapest, sellers, others, total)
 end
 
+scan.on_search_view(function(key, records)
+    local market = market_now(records)
+    faction_searches[key] = market and {market = market, at = GetTime()} or nil
+end)
+
 -- usual price, vendor price, days of history; nil when the client has not loaded the item yet
 -- Runs for every item whose price changed (all of them in the first round), so it builds no tables:
 -- the vendor price straight from the game, the history from its cache.
@@ -261,6 +267,16 @@ local function remembered_market(key, price_key, price)
             if not cross_market then markets[key] = nil end
         else
             market = memory.market
+        end
+    end
+    if cross_market and price_key then
+        local observation = faction_searches[price_key]
+        if observation then
+            if GetTime() - observation.at >= MARKET_MEMORY then
+                faction_searches[price_key] = nil
+            else
+                market = market and min(market, observation.market) or observation.market
+            end
         end
     end
     local scanned = price_key and scan_markets[price_key]
@@ -1342,5 +1358,5 @@ end
 
 -- /aux memory detail: what the Sniper keeps
 function M.memory_counts()
-    return count(known), count(seen_items), #deals, count(markets) + count(faction_reads) + count(scan_markets)
+    return count(known), count(seen_items), #deals, count(markets) + count(faction_reads) + count(faction_searches) + count(scan_markets)
 end

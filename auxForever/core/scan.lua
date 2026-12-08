@@ -150,6 +150,13 @@ function M.on_full_scan_view(f)
     tinsert(view_handlers, f)
 end
 
+-- Complete views from regular searches. Keep the auction records so the Sniper can
+-- exclude the player's listings and distinguish a few cheap units from a price wall.
+local search_view_handlers = {}
+function M.on_search_view(f)
+    tinsert(search_view_handlers, f)
+end
+
 -- 0.8.2 (FB-037): a Full scan is running. Since launch the server can take minutes to answer one,
 -- so scans that start by themselves (Sniper rounds, the Auctions tab's price check) wait for it
 -- instead of stopping it.
@@ -714,6 +721,7 @@ function scan_item_keys(item_keys)
     -- 0.8 (review H-006, finding 3): the versions of one item add up to one price, written once the
     -- item's last version is in (an item ID whose versions are not all complete writes none)
     local left, held, partial = {}, {}, {}
+    local faction_views = scan_state.market == 'faction' and #search_view_handlers > 0 and {} or nil
     for page = first_page, last_page do
         local id = item_keys[page + 1].itemID
         left[id] = (left[id] or 0) + 1
@@ -729,14 +737,28 @@ function scan_item_keys(item_keys)
             if key then
                 held[item_id] = held[item_id] or {}
                 held[item_id][key] = true
+                if faction_views then
+                    local view = faction_views[key]
+                    if not view then
+                        view = {}
+                        faction_views[key] = view
+                    end
+                    for _, record in ipairs(records) do tinsert(view, record) end
+                end
             end
         elseif not complete then
             partial[item_id] = true
         end
         left[item_id] = left[item_id] - 1
-        if left[item_id] == 0 and not partial[item_id] then
+        if left[item_id] == 0 then
             for key in pairs(held[item_id] or empty) do
-                history.write_view(state.views, key, state.market)
+                if not partial[item_id] then
+                    history.write_view(state.views, key, state.market)
+                    if faction_views then
+                        for _, on_view in ipairs(search_view_handlers) do on_view(key, faction_views[key]) end
+                    end
+                end
+                if faction_views then faction_views[key] = nil end
             end
         end
         if timing then

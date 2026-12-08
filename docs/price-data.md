@@ -20,7 +20,9 @@ faction estimates. Remembered bids and buyouts are market-specific. Duration and
 shared. `AuxForeverAPI` always returns faction prices, including eligible Companion prices.
 
 The Sniper uses the faction's usual price and its recent market observations to judge live
-Blackwater listings. The ordinary profit, percentage, history and expiry rules still apply. Sharing
+Blackwater listings. Recent market observations come from faction Full scans, regular Full
+searches and Sniper reads. Searches and Sniper reads expire after 15 minutes. Full scan market
+observations expire after two hours. The ordinary profit, percentage and history rules still apply. Sharing
 Blackwater history across factions is a future option once an in-game check confirms both factions
 see the same market (E2 in `docs/forever-auction-house.md`).
 
