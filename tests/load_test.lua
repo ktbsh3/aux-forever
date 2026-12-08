@@ -5600,6 +5600,75 @@ try('0.8.1: profit or loss on the Materials line', function()
   for _, key in ipairs{'7601:0', '7610:0', '7611:0'} do h.store_for().data[key] = nil end
 end)
 
+try('Blackwater: profession profit with materials sourced across houses', function()
+  local function M(name) return loadstring("select(2, ...) '" .. name .. "'; return _M")('auxForever', addon) end
+  local a, h, search = M 'aux', M 'aux.core.history', M 'aux.tabs.search'
+  local function plain(t) return ((t or ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):gsub('FONT_COLOR_CODE_CLOSE', '')) end
+  local function price(id, faction, blackwater)
+    for market, value in pairs{faction = faction, blackwater = blackwater} do
+      h.write_record(id .. ':0', {day = h.today(), market = value, units = 25,
+        seen = time() - 300, points = {}}, market)
+    end
+  end
+  local recipe = {reagents = {
+    {item_id = 995561, count = 2}, {item_id = 995562, count = 3}, {item_id = 995563, count = 1},
+  }, output = {item_id = 995564, count = 2}}
+  price(995561, 200, 120)
+  price(995562, 90, 140)
+  price(995563, 50, 70)
+  price(995564, 800, 500)
+  price(995565, nil, 100)
+  price(995567, 1000, 900)
+  a.account_data.merchant_buy[995563] = '40#0'
+
+  local lines = {}
+  local tip = {
+    AddLine = function(_, t) tinsert(lines, plain(t)) end,
+    AddDoubleLine = function(_, l, r) tinsert(lines, plain(l) .. ' | ' .. plain(r)) end,
+  }
+  check('crafting uses mixed sources and the faction sale away from the auction house',
+    plain(search.recipe_cost_text(recipe)):find('Materials  7s 10c   Profit  8s 10c (9s 70c)', 1, true) ~= nil)
+  search.recipe_cost_tooltip(tip, recipe)
+  local hover = table.concat(lines, '\n')
+  check('crafting hover identifies the switched market and quotes the same profit',
+    hover:find('Blackwater 5m', 1, true) and hover:find('Profit across houses | 9s 70c', 1, true))
+  local interface = a.require 'aux'
+  rawset(interface, 'market', 'blackwater')
+  check('crafting uses the Blackwater sale with cheaper faction sourcing while there',
+    plain(search.recipe_cost_text(recipe)):find('Materials  7s   Profit  2s 50c (4s)', 1, true) ~= nil)
+  rawset(interface, 'market', nil)
+
+  local fallback = {reagents = {{item_id = 995565, count = 1}}, output = recipe.output}
+  check('crafting still shows across-house profit when local material prices are all missing',
+    plain(search.recipe_cost_text(fallback)):find('no price yet   Profit  14s 20c across houses', 1, true) ~= nil)
+  fallback.reagents[2] = {item_id = 995563, count = 1}
+  check('other-house prices complete an estimate when a local ingredient is missing',
+    plain(search.recipe_cost_text(fallback)):find('Profit at most  14s 80c (13s 80c)', 1, true) ~= nil)
+  recipe.reagents[4] = {item_id = 995566, count = 1}
+  check('missing material from both houses leaves both profit figures as upper bounds',
+    plain(search.recipe_cost_text(recipe)):find('Profit at most  8s 10c (at most 9s 70c)', 1, true) ~= nil)
+  recipe.reagents = {{item_id = 995567, count = 2}}
+  check('crafting shows a signed cross-house loss',
+    plain(search.recipe_cost_text(recipe)):find('Loss  4s 80c (-2s 80c)', 1, true) ~= nil)
+  recipe.reagents = {{item_id = 995562, count = 1}}
+  check('crafting shows both figures when cross-house sourcing costs the same',
+    plain(search.recipe_cost_text(recipe)):find('Profit  14s 30c (14s 30c)', 1, true) ~= nil)
+  a.account_data.merchant_buy[995561] = '10#1'
+  recipe.reagents = {{item_id = 995561, count = 2}}
+  check('crafting ignores limited vendor stock when pricing both houses',
+    plain(search.recipe_cost_text(recipe)):find('Profit  11s 20c (12s 80c)', 1, true) ~= nil)
+  recipe.output = {item_id = 995565, count = 1}
+  check('crafting does not use a sale price from the other house',
+    plain(search.recipe_cost_text(recipe)):find('no sell price yet', 1, true) ~= nil)
+
+  a.account_data.merchant_buy[995563] = nil
+  a.account_data.merchant_buy[995561] = nil
+  for _, market in ipairs{'faction', 'blackwater'} do
+    for id = 995561, 995567 do h.store_for(market).data[id .. ':0'] = nil end
+  end
+  h.invalidate_cache()
+end)
+
 -- 0.8.2, FB-036 (reported by Swiftwren): the Sniper offered "deals at 4% of the usual price" on items
 -- listed by hundreds at that same price. The usual price is a slow average of past days; after
 -- launch prices fell faster. Today's market, read from the item's own listings, now counts too.

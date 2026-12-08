@@ -32,6 +32,12 @@ if `0.10.0.1` is already installed. An install that adds files needs a full game
 within two hours. If the faction tooltip says **Value: 1** (1s), Blue Firework at 9s 99c should
 stay out of the deal list even if that faction price comes from a single listing.
 
+**Profession profit (2026-12-07).** Use **Search in aux** on **Magenta Dye** at both auction
+houses to record prices for the dye and Rosecap. Away from the auction house, reopen Alchemy
+and select **Magenta Dye**. The second profit figure in parentheses uses the cheapest known
+Rosecap price and the same sale price for the dye. Point the mouse at **Materials** to see
+**Profit across houses** or **Loss across houses** and any ingredients priced at the other house.
+
 ## 0.10.0.1 build 2 (released 2026-12-02, 7/7 tested pass, Step 6 audited)
 
 Built 2026-12-02 (Gemini Neon): final hotfix candidate combining `build 1` (granular scan ages

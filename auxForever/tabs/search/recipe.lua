@@ -218,19 +218,28 @@ end
 -- auxForever (0.5, FB-007): what one craft's materials cost, anywhere in the world, from prices aux
 -- already keeps. Each material at its vendor price when a vendor sells it without limit for less,
 -- else at its latest price (the latest look at it, as in tooltips; build 3, was the usual price).
--- Returns the cost of the priced ones, how many have no price, and a row per material for the
--- tooltip: {item_id, count, cost, source = 'vendor' | 'latest', age}.
-function M.recipe_usual_cost(parts)
+-- When comparing houses, a row sourced from the other house also carries that market's key.
+function M.recipe_usual_cost(parts, across_houses)
     local total, missing, rows = 0, 0, {}
+    local other_market = across_houses and (aux.market == 'blackwater' and 'faction' or 'blackwater')
     for _, part in ipairs(parts.reagents) do
-        local usual, age, age_seconds = history.latest(part.item_id .. ':0')
+        local key = part.item_id .. ':0'
+        local latest, age, age_seconds = history.latest(key)
         local vendor, limited = info.merchant_buy_info(part.item_id)
         local row = {item_id = part.item_id, count = part.count}
-        if vendor and not limited and (not usual or vendor <= usual) then
+        if other_market then
+            local other, other_age, other_seconds = history.latest(key, other_market)
+            if other and (not latest or other < latest) then
+                latest, age, age_seconds = other, other_age, other_seconds
+                row.market = other_market
+            end
+        end
+        if vendor and not limited and (not latest or vendor <= latest) then
             row.cost, row.source = ceil(vendor) * part.count, 'vendor'
-        elseif usual then
-            row.cost, row.source, row.age, row.age_seconds = ceil(usual) * part.count, 'latest', age, age_seconds
-            row.latest = usual
+            row.market = nil
+        elseif latest then
+            row.cost, row.source, row.age, row.age_seconds = ceil(latest) * part.count, 'latest', age, age_seconds
+            row.latest = latest
         end
         if row.cost then
             total = total + row.cost
@@ -257,111 +266,134 @@ function M.recipe_sale(parts)
 end
 
 -- "Profit" and "7s 6c" in green, or "Loss" and "1s 10c" in red; "at most" / "at least" when a
--- material has no price (the true cost is higher). nil when the recipe makes no item or the made
--- item has no price yet.
-local function profit_parts(parts, total, missing)
-    local net = recipe_sale(parts)
-    if not net then return end
-    if net >= total then
-        return aux.color.green(missing > 0 and 'Profit at most' or 'Profit'), plain_money(net - total, aux.color.green)
+-- material has no price (the true cost is higher).
+local function profit_parts(profit, missing, scope)
+    scope = scope or ''
+    if profit >= 0 then
+        return aux.color.green('Profit' .. scope .. (missing > 0 and ' at most' or '')), plain_money(profit, aux.color.green)
     end
-    return aux.color.red(missing > 0 and 'Loss at least' or 'Loss'), plain_money(total - net, aux.color.red)
+    return aux.color.red('Loss' .. scope .. (missing > 0 and ' at least' or '')), plain_money(-profit, aux.color.red)
 end
 
--- the line's profit part: "Profit  7s 6c", or "no sell price yet"; nil for a recipe that makes no item
-local function profit_text(parts, total, missing)
-    if not parts.output then return end
-    local label, amount = profit_parts(parts, total, missing)
-    if not label then
-        return aux.color.label.disabled('no sell price yet')
-    end
-    return label .. '  ' .. amount
+local function has_material_prices(parts, missing)
+    return #parts.reagents == 0 or missing < #parts.reagents
 end
 
--- the line's text: "Materials  1g 24s   Profit  36s", a gray "+" when some materials have no price,
--- "no price yet" for none
+-- The sale stays in the current pricing market for both figures.
 function M.recipe_cost_text(parts)
     local total, missing = recipe_usual_cost(parts)
     local text = aux.color.label.enabled('Materials  ')
-    if #parts.reagents > 0 and missing == #parts.reagents then
-        return text .. aux.color.label.disabled('no price yet')
+    local priced = has_material_prices(parts, missing)
+    if priced then
+        text = text .. money.to_string(total, true) .. (missing > 0 and aux.color.label.disabled('+') or '')
+    else
+        text = text .. aux.color.label.disabled('no price yet')
     end
-    text = text .. money.to_string(total, true) .. (missing > 0 and aux.color.label.disabled('+') or '')
-    local profit = profit_text(parts, total, missing)
-    return profit and (text .. GAP .. profit) or text
+    if not parts.output then return text end
+
+    local net = recipe_sale(parts)
+    if not net then
+        return priced and (text .. GAP .. aux.color.label.disabled('no sell price yet')) or text
+    end
+
+    local across, across_missing = recipe_usual_cost(parts, true)
+    if not priced then
+        if not has_material_prices(parts, across_missing) then return text end
+        local label, amount = profit_parts(net - across, across_missing)
+        return text .. GAP .. label .. '  ' .. amount .. ' across houses'
+    end
+
+    local label, amount = profit_parts(net - total, missing)
+    local profit = net - across
+    local color = profit >= 0 and aux.color.green or aux.color.red
+    local bound = across_missing > 0 and 'at most ' or ''
+    return text .. GAP .. label .. '  ' .. amount .. ' (' .. bound .. plain_money(profit, color) .. ')'
 end
 
 -- 0.8.2 build 6 (Tyler: "% of usual" everywhere, "especially in crafting menus"): " (67%)" after a
 -- latest price, the share of the usual price in the colors of the Search tab's % of usual column, as
 -- on the tooltip's Value line; '' without a usual price or when the "% of usual" switch is off
-function M.share_of_usual(latest, item_key)
+function M.share_of_usual(latest, item_key, market)
     local settings = aux.character_data and aux.character_data.tooltip
     if not latest or (settings and settings.usually == false) then
         return ''
     end
-    local value = history.value(item_key)
+    local value = history.value(item_key, market)
     if not value or value <= 0 then
         return ''
     end
     return ' (' .. gui.percentage_historical(aux.round(latest / value * 100)) .. ')'
 end
 
+local function recipe_item_name(part)
+    local item_info = info.item(part.item_id)
+    if not item_info then info.request_item(part.item_id) end
+    return (item_info and item_info.name or ('item ' .. part.item_id)) .. (part.count > 1 and (' ×' .. part.count) or '')
+end
+
+local function material_price(row)
+    if not row.cost then return aux.color.label.disabled('no price yet') end
+    local tag
+    if row.source == 'vendor' then
+        tag = aux.color.label.enabled('vendor')
+    else
+        local age_str = history.short_age_text(row.age, row.age_seconds)
+        tag = age_str and history.age_color(row.age, row.age_seconds)(age_str) or aux.color.label.enabled('?')
+        tag = tag .. share_of_usual(row.latest, row.item_id .. ':0', row.market)
+    end
+    if row.market then
+        local house = row.market == 'blackwater' and 'Blackwater' or aux.faction_label()
+        tag = aux.color.label.enabled(house) .. ' ' .. tag
+    end
+    return tag .. '  ' .. money.to_string(row.cost, true)
+end
+
 function M.recipe_cost_tooltip(tooltip, parts)
     local total, missing, rows = recipe_usual_cost(parts)
+    local priced = has_material_prices(parts, missing)
+    local r, g, b = aux.color.label.enabled()
     tooltip:AddLine('Materials for 1 craft', 1, 1, 1)
-    tooltip:AddLine('From your latest scans', aux.color.label.enabled())
+    tooltip:AddLine('From your latest scans', r, g, b)
     for _, row in ipairs(rows) do
-        local item_info = info.item(row.item_id)
-        if not item_info then info.request_item(row.item_id) end
-        local name = (item_info and item_info.name or ('item ' .. row.item_id)) .. (row.count > 1 and (' ×' .. row.count) or '')
-        local right
-        if not row.cost then
-            right = aux.color.label.disabled('no price yet')
-        else
-            -- 0.9 build 3 (Tyler): put source/age and % in front of costs so all prices line up on the right.
-            -- 0.10.0.1: AH scan ages use granular minutes/hours/days and 5-tier freshness colors; vendor stays gray.
-            local tag
-            if row.source == 'vendor' then
-                tag = aux.color.label.enabled('vendor')
-            else
-                local age_str = history.short_age_text(row.age, row.age_seconds)
-                tag = age_str and history.age_color(row.age, row.age_seconds)(age_str) or aux.color.label.enabled('?')
-            end
-            local share = row.source == 'latest' and share_of_usual(row.latest, row.item_id .. ':0') or ''
-            right = tag .. share .. '  ' .. money.to_string(row.cost, true)
-        end
         -- white on both sides, like aux's tables: the game's default right color is gold, which
         -- colored every price (Tyler, build 2)
-        tooltip:AddDoubleLine(name, right, 1, 1, 1, 1, 1, 1)
+        tooltip:AddDoubleLine(recipe_item_name(row), material_price(row), 1, 1, 1, 1, 1, 1)
     end
-    if missing < #rows then
+    if priced then
         -- colors given in full: a color object's four values would make the right side red
-        local r, g, b = aux.color.label.enabled()
         tooltip:AddDoubleLine(missing > 0 and ('Total, without ' .. missing .. ' unpriced') or 'Total', money.to_string(total, true) .. (missing > 0 and '+' or ''), r, g, b, 1, 1, 1)
     else
-        tooltip:AddLine('Search or scan at the auction house to learn prices.', aux.color.label.enabled())
+        tooltip:AddLine('Search or scan at the auction house to learn prices.', r, g, b)
     end
     -- 0.8.1 (FB-026): what the made item sells for, after the cut, and the profit or loss
     local output = parts.output
-    if output and missing < #rows then
-        local item_info = info.item(output.item_id)
-        if not item_info then info.request_item(output.item_id) end
-        local name = (item_info and item_info.name or ('item ' .. output.item_id)) .. (output.count > 1 and (' ×' .. output.count) or '')
-        local net, gross, age, age_seconds = recipe_sale(parts)
-        local r, g, b = aux.color.label.enabled()
-        tooltip:AddLine(' ')
-        if not net then
-            tooltip:AddDoubleLine(name, aux.color.label.disabled('no price yet'), 1, 1, 1, 1, 1, 1)
-            tooltip:AddLine('Search for it at the auction house to learn its price.', r, g, b)
-            return
-        end
-        local age_str = history.short_age_text(age, age_seconds)
-        local tag = age_str and history.age_color(age, age_seconds)(age_str) or aux.color.label.enabled('?')
-        local share = share_of_usual(gross / output.count, output.item_id .. ':0')
-        tooltip:AddDoubleLine(name, tag .. share .. '  ' .. money.to_string(gross, true), 1, 1, 1, 1, 1, 1)
-        tooltip:AddDoubleLine('After ' .. AUCTION_CUT * 100 .. '% AH cut', money.to_string(net, true), r, g, b, 1, 1, 1)
-        local label, amount = profit_parts(parts, total, missing)
+    if not output then return end
+    local across, across_missing, across_rows = recipe_usual_cost(parts, true)
+    if not has_material_prices(parts, across_missing) then return end
+
+    local name = recipe_item_name(output)
+    local net, gross, age, age_seconds = recipe_sale(parts)
+    tooltip:AddLine(' ')
+    if not net then
+        tooltip:AddDoubleLine(name, aux.color.label.disabled('no price yet'), 1, 1, 1, 1, 1, 1)
+        tooltip:AddLine('Search for it at the auction house to learn its price.', r, g, b)
+        return
+    end
+    local age_str = history.short_age_text(age, age_seconds)
+    local tag = age_str and history.age_color(age, age_seconds)(age_str) or aux.color.label.enabled('?')
+    local share = share_of_usual(gross / output.count, output.item_id .. ':0')
+    tooltip:AddDoubleLine(name, tag .. share .. '  ' .. money.to_string(gross, true), 1, 1, 1, 1, 1, 1)
+    tooltip:AddDoubleLine('After ' .. AUCTION_CUT * 100 .. '% AH cut', money.to_string(net, true), r, g, b, 1, 1, 1)
+    if priced then
+        local label, amount = profit_parts(net - total, missing)
         tooltip:AddDoubleLine(label, amount, 1, 1, 1, 1, 1, 1)
+    end
+    local label, amount = profit_parts(net - across, across_missing, ' across houses')
+    tooltip:AddDoubleLine(label, amount, 1, 1, 1, 1, 1, 1)
+    for _, row in ipairs(across_rows) do
+        if row.market then
+            tooltip:AddDoubleLine(recipe_item_name(row), material_price(row), 1, 1, 1, 1, 1, 1)
+        end
     end
 end
 

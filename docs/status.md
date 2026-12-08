@@ -10,6 +10,10 @@ build-by-build log are there).
 
 ## Start here (next session)
 
+**Blackwater profession profit (2026-12-07):** the profession window shows a second profit
+figure using the cheapest saved prices for each ingredient across both houses and unlimited
+vendors. Both figures use the same sale price. See the short check in `TESTING.md`.
+
 **Blackwater tooltips (2026-12-07):** enabled auction-price lines show both markets in eligible
 item tooltips, including away from the auction house.
 
