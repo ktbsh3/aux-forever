@@ -2094,6 +2094,8 @@ return function(env)
     item(997015,3900,999)
     item(997016,3900,999)
     item(997017,3900,20)
+    item(997018,80000,37599)
+    server.items[997018].commodity = false
     server.listings[997015] = {{price = 95, quantity = 1}, {price = 100, quantity = 80}}
     server.listings[997016] = {{price = 100, quantity = 1}, {price = 3900, quantity = 2}}
     server:install()
@@ -2110,11 +2112,15 @@ return function(env)
     check('regular faction searches record the recent prices', scan_faction_prices()
       and G.AuxForeverAPI.GetLatestPrice(997015) == 100 and G.AuxForeverAPI.GetLatestPrice(997016) == 100)
     local thin_view = h.read_record('997016:0', 'faction')
-    thin_view.seen = time() - 12 * 60
+    thin_view.seen = time() - 28 * 60
     h.write_record('997016:0', thin_view, 'faction')
     -- This record represents a fresh price already available when opening Blackwater.
     h.record_view('997017:0', {100, 1}, 'faction')
-    server.listings[997015], server.listings[997016], server.listings[997017] = {}, {}, {}
+    h.record_view('997018:0', {8899, 1}, 'faction')
+    local frog_view = h.read_record('997018:0', 'faction')
+    frog_view.seen = time() - 42 * 60
+    h.write_record('997018:0', frog_view, 'faction')
+    for id = 997015, 997018 do server.listings[id] = {} end
     aux.set_tab(2)
     sniper.start()
     check('faction round verifies a candidate against its live price wall', server:wait(function() return sniper.round > 0 end,300))
@@ -2126,6 +2132,7 @@ return function(env)
     server.listings[997015] = {{price = 999, quantity = 73}}
     server.listings[997016] = {{price = 999, quantity = 73}}
     server.listings[997017] = {{price = 20, quantity = 10}}
+    server.listings[997018] = {{price = 37599, quantity = 1}}
     aux.set_tab(2)
     sniper.start()
     check('Blackwater round completes', server:wait(function() return sniper.round > 0 end,300))
@@ -2137,7 +2144,8 @@ return function(env)
     check('no faction history still permits below-vendor deals', found[997013] and found[997013].deal_reason=='vendor')
     check('a recent faction wall caps the Blackwater comparison', not found[997014])
     check('a regular faction Full search caps Blue Firework resale', not found[997015])
-    check('even a thin but fresh 1s faction Value rules out paying 9s 99c', not found[997016])
+    check('a 28-minute-old 1s faction Value rules out paying 9s 99c', not found[997016])
+    check('a 42-minute-old 88s 99c faction Value rules out paying 3g 75s 99c', not found[997018])
     check('a genuine deal below the fresh faction Value shows its capped profit', found[997017]
       and found[997017].deal_reason == 'market' and found[997017].deal_market == 100
       and found[997017].deal_percent == 20 and found[997017].deal_profit == 75)
@@ -2158,10 +2166,10 @@ return function(env)
     local get_time, wall_time = G.GetTime, G.time
     rawset(G, 'GetTime', function() return get_time() + sniper.MARKET_MEMORY + 1 end)
     rawset(G, 'time', function(calendar)
-      return calendar and wall_time(calendar) or wall_time() + sniper.MARKET_MEMORY + 1
+      return calendar and wall_time(calendar) or wall_time() + sniper.SCAN_MARKET_TRUST + 1
     end)
     sniper.start()
-    check('expired faction search and Sniper observations fall back to the usual price', server:wait(function()
+    check('expired faction Value and market observations fall back to the usual price', server:wait(function()
       local deals = {}
       for _, deal in ipairs(sniper.shown_deals()) do
         deals[deal.item_id] = deal.deal_reason

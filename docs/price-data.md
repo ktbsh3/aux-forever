@@ -23,7 +23,7 @@ The Sniper uses the faction's usual price and its recent market observations to 
 Blackwater listings. Recent market observations come from faction Full scans, regular Full
 searches and Sniper reads. Searches and Sniper reads expire after 15 minutes. Full scan market
 observations expire after two hours. The faction tooltip's **Value** also caps the resale estimate
-while its exact age is under 15 minutes, including when a single cheap listing supplied that
+while its exact age is under two hours, including when a single cheap listing supplied that
 price. The ordinary profit, percentage and history rules still apply. Sharing Blackwater
 history across factions is a future option once an in-game check confirms both factions see the
 same market (E2 in `docs/forever-auction-house.md`).

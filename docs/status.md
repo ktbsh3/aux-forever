@@ -11,7 +11,7 @@ build-by-build log are there).
 ## Start here (next session)
 
 **Blackwater Sniper follow-up (2026-12-07):** the faction tooltip's **Value** caps the resale
-estimate for 15 minutes, even when only one cheap faction listing was observed. Regular Full
+estimate for two hours, even when only one cheap faction listing was observed. Regular Full
 searches at faction auctioneers also supply recent market observations. The Blue Firework test
 covers paying 9s 99c when the Horde tooltip shows 1s and the older usual price is 39s.
 
