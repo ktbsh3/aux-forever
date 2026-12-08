@@ -28,9 +28,9 @@ Use `auxForever-blackwater.zip`. Extract it into `Interface\AddOns` and type `/r
    again. Close and reopen the same auctioneer to check that the choice sticks.
 
 **Sniper follow-up (2026-12-07).** At a faction auctioneer, run a **Full** search for
-**Blue Firework/exact**. If several sellers or a group of listings establish a faction price well
-below Blackwater's, start the **Sniper** at Blackwater within 15 minutes. A Blackwater listing like
-9s 99c should drop out when the faction market is around 1s.
+**Blue Firework/exact** and note the **Value** in its tooltip. Start the **Sniper** at Blackwater
+within 15 minutes. If the faction tooltip says **Value: 1** (1s), Blue Firework at 9s 99c should
+stay out of the deal list even if that faction price comes from a single listing.
 
 ## 0.10.0.1 build 2 (released 2026-12-02, 7/7 tested pass, Step 6 audited)
 

@@ -8,8 +8,10 @@ A change that comes from a player's feedback credits them by in-game name at the
 
 ## Blackwater local follow-up (2026-12-07)
 
-- Regular Full searches at faction auctioneers can now lower the Sniper's resale estimate at
-  Blackwater when enough recent listings support the lower price.
+- Blackwater's Sniper caps its resale estimate at the faction tooltip's **Value** for 15 minutes.
+  A fresh 1s Horde price now rules out paying 9s 99c at Blackwater.
+- Regular Full searches at faction auctioneers also supply recent market observations to the
+  Blackwater Sniper.
 
 ## Blackwater local build (2026-12-06)
 

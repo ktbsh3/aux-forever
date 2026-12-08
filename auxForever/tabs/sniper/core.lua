@@ -270,6 +270,12 @@ local function remembered_market(key, price_key, price)
         end
     end
     if cross_market and price_key then
+        -- Cap the resale estimate with the fresh faction Value shown in the tooltip.
+        -- Even a thin faction snapshot can show that a Blackwater buyout is too high.
+        local latest, _, age_seconds = history.latest(price_key, 'faction')
+        if latest and age_seconds and age_seconds < MARKET_MEMORY then
+            market = market and min(market, latest) or latest
+        end
         local observation = faction_searches[price_key]
         if observation then
             if GetTime() - observation.at >= MARKET_MEMORY then
