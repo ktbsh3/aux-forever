@@ -2106,12 +2106,15 @@ return function(env)
     local data = a.faction_data
     local previous_log, previous_blackwater_log = data.full_scan_log, data.blackwater.full_scan_log
     local previous_cooldown, previous_scan = a.account_data.replicate_time, data.last_full_scan
+    local previous_capture, previous_dump = G.AuxForeverScanDump, G.AUX_FOREVER_SCAN_DUMP
+    dofile(dir .. '../auxForever_ScanDump/capture.lua')
     data.blackwater.full_scan_log = nil
     h.record_view(rose_key, {300, 10}, 'faction')
     local original_date = h.read_record(rose_key, 'faction').seen
     local function start()
       return scan.start{type = 'list', get_all = true, quiet = true, queries = {{blizzard_query = {}}}}
     end
+    G.SlashCmdList.AUX('debug scan raw arm')
     start()
     env.fire('REPLICATE_ITEM_LIST_UPDATE')
     check('diagnostic test scan finishes its retry wait', server:wait(function() return not scan.is_scanning() end, 450))
@@ -2126,6 +2129,15 @@ return function(env)
       and h.market_value(rose_key, 'faction') == 200 and h.latest(good_key, 'faction') == 440)
     check('diagnostic can distinguish a written item and a bid-only item', log and log.results[good_key] == 'saved'
       and log.bid_only[bid] and h.latest(bid_key, 'faction') == nil)
+    local dump = G.AUX_FOREVER_SCAN_DUMP
+    local responses = dump and table.concat(dump.chunks, '\n') or ''
+    check('raw capture records all initial rows and the actual rejected retry response', dump and dump.auctions == #rows
+      and responses:find('P,initial', 1, true) and responses:find('P,retry', 1, true)
+      and responses:find('I,1,@1,1,10,1,T,1,-,0,0,3000,0,F,-,@2,-,0,' .. rose .. ',F', 1, true)
+      and responses:find('I,5,', 1, true) and responses:find('R,1', 1, true))
+    check('raw capture includes side reads, keeps the rejected rows and finalizes on completion', dump and dump.finished_at
+      and dump.outcome == 'completed with unread auctions' and responses:find('L,0,', 1, true)
+      and responses:find('N,0,6', 1, true) and dump.unsupported == nil)
     local chat = {}
     local old_add_message = rawget(G.DEFAULT_CHAT_FRAME, 'AddMessage')
     rawset(G.DEFAULT_CHAT_FRAME, 'AddMessage', function(_, line) chat[#chat + 1] = line end)
@@ -2145,6 +2157,7 @@ return function(env)
     a.account_data.item_ids['scan test cloth'] = nil
     a.account_data.replicate_time, data.last_full_scan = previous_cooldown, previous_scan
     data.full_scan_log, data.blackwater.full_scan_log = previous_log, previous_blackwater_log
+    G.AuxForeverScanDump, G.AUX_FOREVER_SCAN_DUMP = previous_capture, previous_dump
     for _, api in ipairs{'ReplicateItems', 'GetNumReplicateItems', 'GetReplicateItemInfo', 'GetReplicateItemLink'} do
       rawset(G.C_AuctionHouse, api, nil)
     end

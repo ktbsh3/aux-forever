@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: auxForever Raw Scan Capture
+## Notes: Saves an opt-in snapshot of the next Full scan.
+## Version: forever-0.10.0.1-blackwater.2
+## LoadOnDemand: 1
+## SavedVariables: AUX_FOREVER_SCAN_DUMP
+
+capture.lua

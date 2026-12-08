@@ -344,12 +344,15 @@ local function replicate_unread_reason(count, buyout_price)
 end
 
 -- One listing from a full scan (C_AuctionHouse.GetReplicateItemInfo, 0-based index)
-function M.replicate_record(index)
-    local name, texture, count, quality, usable, level, _, min_bid, min_increment, buyout_price, bid_amount, high_bidder, _, owner, _, sale_status, item_id, has_all_info = C_AuctionHouse.GetReplicateItemInfo(index)
+function M.replicate_record(index, raw_dump)
+    local get_info = raw_dump and raw_dump.get_info or C_AuctionHouse.GetReplicateItemInfo
+    local get_link = raw_dump and raw_dump.get_link or C_AuctionHouse.GetReplicateItemLink
+    local get_time_left = raw_dump and raw_dump.get_time_left or C_AuctionHouse.GetReplicateItemTimeLeft
+    local name, texture, count, quality, usable, level, _, min_bid, min_increment, buyout_price, bid_amount, high_bidder, _, owner, _, sale_status, item_id, has_all_info = get_info(index)
     if not has_all_info or not item_id then
         return nil, item_id, item_id and replicate_unread_reason(count, buyout_price) or 'no_item_id'
     end
-    local link = C_AuctionHouse.GetReplicateItemLink(index)
+    local link = get_link(index)
     local record = new_record(item_id, link, count)
     if not record then
         return nil, item_id, 'item_data'
@@ -359,7 +362,7 @@ function M.replicate_record(index)
     local full_name, first_name = aux.player_name()
     record.high_bidder = (high_bidder == true or high_bidder == full_name or high_bidder == first_name) or nil
     record.owner = owner
-    record.duration = duration_from_band(C_AuctionHouse.GetReplicateItemTimeLeft(index))
+    record.duration = duration_from_band(get_time_left(index))
     record.sale_status = sale_status
     signatures(record)
     return record
@@ -371,10 +374,12 @@ end
 -- these and drop it. The reader keeps each item's price keys while one scan lasts, so an ending
 -- is worked out once per item and name, not once per listing. Returns nil and the item ID while the
 -- game has not loaded the listing or its item yet (the item's own name tells the ending).
-function M.replicate_reader()
+function M.replicate_reader(raw_dump)
     local keys = {} -- item ID -> {[full name, or 0 without a link] = price key}
+    local get_info = raw_dump and raw_dump.get_info or C_AuctionHouse.GetReplicateItemInfo
+    local get_link = raw_dump and raw_dump.get_link or C_AuctionHouse.GetReplicateItemLink
     return function(index)
-        local _, _, count, _, _, _, _, _, _, buyout_price, _, _, _, _, _, _, item_id, has_all_info = C_AuctionHouse.GetReplicateItemInfo(index)
+        local _, _, count, _, _, _, _, _, _, buyout_price, _, _, _, _, _, _, item_id, has_all_info = get_info(index)
         if not has_all_info or not item_id then
             return nil, item_id, item_id and replicate_unread_reason(count, buyout_price) or 'no_item_id'
         end
@@ -387,7 +392,7 @@ function M.replicate_reader()
             of_item = {}
             keys[item_id] = of_item
         end
-        local link = C_AuctionHouse.GetReplicateItemLink(index)
+        local link = get_link(index)
         local name = link and strmatch(link, '|h%[(.-)%]|h') or 0
         local key = of_item[name]
         if not key then

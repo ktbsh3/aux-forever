@@ -31,6 +31,7 @@ local TIMEOUT = 20
 
 local state
 local previous_requests = {}
+local raw_scan_armed
 
 -- auxForever: search timing log (/aux debug). While it is on, each search records where its time
 -- goes and prints a summary when it ends, so slow searches can be measured instead of guessed.
@@ -117,7 +118,47 @@ local function unread_summary(counts)
     return table.concat(parts, ', ')
 end
 
+function M.raw_scan_command(action)
+    if action ~= '' and action ~= 'arm' and action ~= 'clear' then
+        aux.print('Usage: /aux debug scan raw [arm or clear]')
+        return
+    end
+    if state and state.raw_dump and action ~= '' then
+        aux.print('The Full scan is capturing raw data. Wait for it to finish.')
+        return
+    end
+    local dump = _G.AuxForeverScanDump
+    if not dump then
+        local _, reason = C_AddOns.LoadAddOn('auxForever_ScanDump')
+        dump = _G.AuxForeverScanDump
+        if not dump then
+            aux.print('Raw scan capture could not load: ' .. tostring(reason or 'restart WoW after installing the capture addon'))
+            return
+        end
+    end
+    if action == 'arm' then
+        raw_scan_armed = true
+        aux.print('Raw capture armed for the next Full scan. That scan will replace the previous dump.')
+    elseif action == 'clear' then
+        raw_scan_armed = nil
+        _G.AUX_FOREVER_SCAN_DUMP = nil
+        aux.print('Raw scan dump cleared. Reload to write the change to disk.')
+    else
+        local saved = _G.AUX_FOREVER_SCAN_DUMP
+        if saved then
+            aux.print(format('Raw scan dump: %s, %d API responses, %d auctions in the list.',
+                saved.outcome, saved.calls, saved.auctions or 0))
+        end
+        if raw_scan_armed then
+            aux.print('Raw capture is armed for the next Full scan.')
+        elseif not saved then
+            aux.print('No raw scan dump. Use /aux debug scan raw arm before Full scan.')
+        end
+    end
+end
+
 local function finish_full_scan_log(scan_state, outcome, message)
+    if scan_state.raw_dump then scan_state.raw_dump.finish(outcome) end
     local log = scan_state.full_scan_log
     if log then
         log.outcome, log.finished_at = outcome, time()
@@ -976,6 +1017,12 @@ function replicate()
         unread_reasons = {}, unread_by_item = {},
     }
     scan_state.full_scan_log, market_data.full_scan_log = log, log
+    if raw_scan_armed then
+        raw_scan_armed = nil
+        scan_state.raw_dump = _G.AuxForeverScanDump.start(scan_state.market)
+    end
+    local raw_dump = scan_state.raw_dump
+    local get_count = raw_dump and raw_dump.get_count or C_AuctionHouse.GetNumReplicateItems
     local wait = listen({'REPLICATE_ITEM_LIST_UPDATE'}, nil, REPLICATE_WAIT)
     local t_request = GetTime()
     -- 0.8.2: what the Full scan's parts took, for its closing line (FB-027: measure before guessing)
@@ -1002,13 +1049,14 @@ function replicate()
     log.phase = 'receiving auctions'
     -- the list can arrive in several parts; wait until it stops growing
     local t_arriving = GetTime()
-    local count, t0 = C_AuctionHouse.GetNumReplicateItems(), GetTime()
+    local count, t0 = get_count(), GetTime()
     while GetTime() - t0 < 2 do
         aux.coro_wait()
-        if C_AuctionHouse.GetNumReplicateItems() ~= count then
-            count, t0 = C_AuctionHouse.GetNumReplicateItems(), GetTime()
+        if get_count() ~= count then
+            count, t0 = get_count(), GetTime()
         end
     end
+    if raw_dump then raw_dump.mark('initial', count) end
     result.full.arriving = GetTime() - t_arriving
     result.full.auctions = count
     log.total, log.phase = count, 'reading auctions'
@@ -1025,7 +1073,7 @@ function replicate()
     --   all of them every frame
     local collector = history.new_collector(scan_state.market)
     local on_auction, on_progress = state.params.on_auction, state.params.on_progress or pass
-    local read = info.replicate_reader()
+    local read = info.replicate_reader(raw_dump)
     local pending, waiting, pending_reasons = {}, {}, {}
     local function without_buyout(item_id)
         log.without_buyout = log.without_buyout + 1
@@ -1036,7 +1084,7 @@ function replicate()
         local item_id, reason
         if on_auction then
             local record
-            record, item_id, reason = info.replicate_record(index)
+            record, item_id, reason = info.replicate_record(index, raw_dump)
             if record then
                 process_auction(record, nil, count, collector)
                 if (record.buyout_price or 0) <= 0 then without_buyout(record.item_id) end
@@ -1082,6 +1130,7 @@ function replicate()
     result.full.reading = GetTime() - t_reading
     -- items the client had not cached yet
     log.phase = 'retrying unread auctions'
+    if raw_dump then raw_dump.mark('retry', count) end
     local t1 = GetTime()
     local at_index = 1
     while #waiting > 0 and GetTime() - t1 < 30 do
