@@ -220,10 +220,18 @@ is still pasted by hand by Tyler (see `docs/curseforge.md`).
 
 ### Packaging
 
-The zip must contain the `auxForever` folder at its top level:
-`zip -qr auxForever.zip auxForever -x '*.git*'` (`.gitignore` keeps zips out of commits; Windows PowerShell:
-`Compress-Archive -Path auxForever -DestinationPath auxForever.zip -Force`). Each GitHub Actions run
-also offers it as a download ("auxForever" under Artifacts).
+Save every local installable zip in `build/`. The zip must contain the `auxForever` folder at
+its top level. Create `build/` first if needed.
+
+```sh
+mkdir -p build
+zip -qr build/auxForever.zip auxForever -x '*.git*'
+```
+
+On Windows PowerShell, use
+`Compress-Archive -Path auxForever -DestinationPath build/auxForever.zip -Force`.
+Git ignores the zip files. Each GitHub Actions run also offers a download ("auxForever" under
+Artifacts).
 
 ## Code map
 

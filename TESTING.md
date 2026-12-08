@@ -10,8 +10,8 @@ If BugSack shows an error at any point, copy its full text into that step's note
 
 ## Current build · Blackwater local fork (2026-12-06)
 
-Use `auxForever-blackwater.zip`. Extract it into `Interface\AddOns` and type `/reload` if
-`0.10.0.1` is already installed. An install that adds files needs a full game restart.
+Use `build/auxForever-blackwater.zip`. Extract it into `Interface\AddOns` and type `/reload`
+if `0.10.0.1` is already installed. An install that adds files needs a full game restart.
 
 1. Clear your target with Escape. Right-click a faction auctioneer. The footer should say **Horde**
    or **Alliance** without asking which market to use.
