@@ -10,13 +10,17 @@ If BugSack shows an error at any point, copy its full text into that step's note
 
 ## Current build · Blackwater Build 5 (2026-12-08)
 
-Use `build/auxForever-blackwater-0.10.0.1-build5.zip`. Extract it into `Interface\AddOns`.
+Use `build/auxForever-blackwater-0.10.0.1-build5.zip`. Open the Forever game folder
+from Battle.net. In the checked install, it is `World of Warcraft\_forever_`.
+Extract the zip into that folder's `Interface\AddOns` and replace the existing files.
+The installed manifest should be at `Interface\AddOns\auxForever\auxForever.toc`.
 Use `/reload` over Build 4. Fully restart WoW if this is the first install of either addon in
-the zip.
+the zip. Type `/aux settings` and check for **0.10.0.1-blackwater.5** next to the logo.
+If the version still ends in **.4**, check the extraction folder before starting the scan.
 
 1. Open the Horde auction house and check that the aux footer says **Horde**.
-2. Type `/aux debug scan rosecap arm` in chat. Look for **Rosecap trace armed for the next
-   manual Full scan**.
+2. Type `/aux debug scan rosecap arm` in chat and press Enter. Look for **Rosecap trace
+   armed for the next manual Full scan**.
 3. Click **Full scan** in aux's top bar. After **Full scan complete** appears in chat, keep
    the auction house open and wait ten more seconds for late replies.
 4. Open **Search**, click **Full**, type `Rosecap/exact` in the search box, and click

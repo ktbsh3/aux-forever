@@ -48,8 +48,8 @@ set, and the age of each price in tooltips; see `docs/price-data.md`).
    its "Open Folder" option. Otherwise, in the Battle.net app use the gear next to Play, then
    "Show in Explorer", open the Forever game folder (its name starts and ends with an underscore)
    and then `Interface\AddOns`.
-   On a default install that is
-   `C:\Program Files (x86)\World of Warcraft\_classic_beta_\Interface\AddOns`.
+   Look for `World of Warcraft\_forever_\Interface\AddOns`. Older beta installs can
+   use `_classic_beta_` for the Forever game folder.
 3. Copy the `auxForever` folder into that `AddOns` folder. The folder name must stay `auxForever`.
    If an older test copy named `aux-addon` is there, delete it so the two don't load together.
 4. Start the game, make sure "auxForever" is enabled in the AddOns list, and keep BugSack enabled.

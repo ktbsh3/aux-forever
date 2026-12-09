@@ -13,8 +13,9 @@ build-by-build log are there).
 **Open case, Full scan leaves market Values stale (2026-12-08):** stock 0.10.0.1 reproduced
 the symptom, and stock, the pre-debug fork, and Build 4 chose the same saved keys in a
 replay. Build 5 adds an opt-in Rosecap verification trace and a same-visit manual
-Full search comparison. The next check is to run the new build at the Horde auction
-house and compare the two requests. See the [current checklist](../TESTING.md), the
+Full search comparison. The Forever install now matches Build 5. After reload, run
+the trace at the Horde auction house and compare the two requests. See the
+[current checklist](../TESTING.md), the
 [case file](cases/full-scan-stale-market-values.md) and [open case index](cases/README.md).
 
 **Blackwater profession profit (2026-12-07):** the profession window shows a second profit

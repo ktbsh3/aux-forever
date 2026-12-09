@@ -203,6 +203,17 @@ zero errors. Stopping the observer when verification ended made the late-reply c
 fail in an isolated copy. The packaged build includes both addons and has the same
 64 files as Build 4.
 
+### Build 5 installation check
+
+The arm command showed the generic item-diagnostics usage message. The installed files
+under `World of Warcraft\_forever_\Interface\AddOns` still matched all 64 entries in the
+Build 4 zip, and the manifest reported `forever-0.10.0.1-blackwater.4`. Running the exact
+same command against both archived zips reproduced the usage message in Build 4 and
+confirmed the expected **Rosecap trace armed** message in Build 5. The existing addon
+folders were backed up, the five changed files were installed, and all 64 installed
+files were verified against the Build 5 zip. The checklist now verifies the version in
+`/aux settings` after reload and before the live scan.
+
 ## Controlled comparison
 
 - **Same input offline.** Load the local saved capture and resolve repeated responses using
