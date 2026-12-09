@@ -124,6 +124,22 @@ incomplete rows still lack that version information on this path.
   10s, no current market price, and its original 16:11:30 timestamp. The tooltip showed
   Value 10s, age 1h. The per-item unread count in the stock run is unknown.
 
+- **Magenta Dye, ID 249430.** A Build 4 tooltip after the stock control showed Horde Value
+  1g 23s aged 1h and a lower Today price. The saved Horde Value was 1g 22s 98c at 16:17:44
+  and survived both Full scans without a refresh. The stock scan lowered the saved Today
+  price from 1g 22s 85c to 1g 20s 79c. The newer Today shown in the screenshot had yet to
+  reach the saved file examined here. The earlier Build 4 run logged five incomplete
+  listings and withheld Magenta Dye. It made no independent verification attempt for this
+  ID. Its raw capture had 276 complete listings with 1,641 units and five incomplete rows
+  reporting 27 units. The complete rows give 1g 22s 96c, and including the raw incomplete
+  prices gives the same estimate. Even if the 27-unit upper bound were independently
+  verified, arbitrary prices for those units give an interval of 1g 22s 94c to 1g 22s 96c.
+  This snapshot lacks the unique-price guarantee found for Rosecap.
+- **Magenta Dye at Blackwater.** Its 2g 58s Value came from a complete scan at 13:32:34.
+  That scan was on the previous local calendar day relative to the screenshot, and the
+  database has no current-day Blackwater low for the item. This explains the Blackwater
+  Today question mark separately from the Horde replication failure.
+
 ### Price certainty from a quantity bound
 
 The market price is the middle of the cheapest 5% of units, rounded up to a whole rank.
@@ -212,7 +228,8 @@ client response, timing, item data availability, or auction population.
 1. Trace the independent commodity queries around the end of a manual Full scan. Record
    the actual send, throttle readiness and drops, event names and payload shape, their
    relation to the requested item key, timestamps, page-completeness flag, and tier totals.
-   Compare a known single-item search for Rosecap or Moss Agate in the same session.
+   Compare a known single-item search for Rosecap, Moss Agate, or Magenta Dye in the
+   same session.
    Keep the trace diagnostic until it identifies a response that can be validated.
 2. Test whether a small set of still-incomplete replication rows exposes a usable link or
    version through a separate lookup, and whether an independent result establishes their
