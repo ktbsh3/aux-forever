@@ -1,0 +1,228 @@
+# Full scan leaves market Values stale
+
+- **Status** Open
+- **Opened and last updated** 2026-12-08 (UTC-07)
+- **Scope** Horde auction house on Forever, stock auxForever 0.10.0.1 and the local Blackwater fork.
+  The live stock control covers Horde. Separate Blackwater pricing stayed intact during that control.
+
+## Current finding
+
+The Full scan receives a large auction list and saves a few complete market views. A listing
+the client still marks incomplete can block the market price for every version of its base
+item ID. The same save rule is present in stock. Replaying a captured response through stock,
+the pre-debug fork, and Build 4 produced the same 87 saved keys. A separate live stock Full
+scan reproduced the small number of fresh market prices and left Moss Agate stale. The evidence
+establishes why these prices were withheld. Why auction replication left so many rows incomplete
+on these runs remains open, as does the reason independent verification searches yielded no
+matching responses in the live trials.
+
+Keep the completeness safeguards for now. A targeted Rosecap search saved a complete price
+after the Full scan withheld it. The captured Rosecap price distribution also shows a possible
+way to prove a price from partial data if the missing unit count can be independently bounded.
+
+## Report and history
+
+- Horde tooltips kept an earlier Value after Full scan and /reload. A manual Rosecap search
+  updated the Value. The report also included a broad Fast search whose display capped at
+  2,000 rows, and a Sniper screenshot. Those paths have different price inputs. The findings
+  below concern the manual **Full scan** button, which replicates the whole house, and the
+  single-item **Full** search used as a control.
+- The pre-cleanup history has 25,293 Horde market records with a scan timestamp in the
+  00:34 minute on December 8, 92 at 10:44, and 111 at 11:01. These are counts from retained
+  saved records grouped by timestamp. The early scan has no corresponding raw capture.
+- An early trial accepting selected incomplete replication rows and changing browse
+  observations was rolled back to archived build `65c169e` at the user's request. A local
+  backup preceded cleanup of roughly 4,500 daily-price entries attributable to the two
+  affected Horde runs and invalidation of the Blackwater browse cache. Older history and the
+  manually verified Rosecap quote were retained. Some same-day lows may still include prices
+  from those runs because the saved format has no separate timestamp for each low.
+- The diagnostic builds followed the rollback. Build 4 was restored after the stock control
+  and verified byte-for-byte against its local ZIP, including the optional capture addon.
+  The pre-test and post-test saved databases are archived locally under
+  `AddonBackups/auxForever-stock-scan-control-*/SavedVariables-before-stock` and
+  `SavedVariables-after-stock`. The stock-run updates were retained in the active database.
+  Blackwater history matched the pre-test backup by key and value.
+
+## How prices are written
+
+1. The Full scan in [core/scan.lua](../../auxForever/core/scan.lua) requests
+   `C_AuctionHouse.ReplicateItems`, waits for the list, reads indices, and retries rows whose
+   data is incomplete. In the price-only path,
+   [util/info.lua](../../auxForever/util/info.lua) uses `GetReplicateItemInfo`, the item cache,
+   and `GetReplicateItemLink` to identify a price key and extract the buyout and quantity.
+2. [core/history.lua](../../auxForever/core/history.lua) can lower **Today** from each
+   accepted buyout. The Full scan also accumulates accepted unit prices by item version.
+   When one pending index identifies a base item ID, the collector marks that ID partial.
+   A gear suffix such as “of the Wolf” belongs to a distinct price key, and the unfinished
+   listing could belong to any of its versions. The collector withholds the market write
+   for all keys with a partial base ID.
+3. A complete view writes the market price, observed units, and timestamp. The tooltip
+   prefers that day's market price for **Value** and falls back to daily low or prior history
+   when a current market price is absent. If the record already has a current market price,
+   lowering Today preserves its timestamp. Bumping the timestamp when just Today changes
+   would make an earlier Value appear current.
+4. A single-item Full search has its own response and completeness checks. It can write
+   a market price after the bulk replication path withheld it.
+
+The base-ID suppression is already present in stock `308c965`. Git history traces the
+partial-item collector back to `e1c852a`; stock and the pre-debug fork `65c169e` both require
+`hasAllInfo` in the replication reader. There were 7,211 base IDs with unread listings in
+the latest captured run and 30,869 withheld price keys.
+
+## Live runs
+
+Dates and times below use UTC-07. Times are scan starts. A saved market price is one price
+key. The row counts describe individual auctions.
+
+| Dec 8 time | Build | Received | Read | Unread | Market prices saved | Withheld price keys |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 11:55:55 | Build 1, per-scan log | 379,981 | 322,345 | 57,636 | 71 | 28,326 |
+| 12:11:04 | Build 2, raw capture | 385,289 | 345,978 | 39,311 | 146 | 30,034 |
+| 16:04:51 | Build 3, final retry and independent verification | 409,957 | 314,127 | 95,830 | 38 | 27,169 |
+| 16:40:45 | Build 4, per-phase and verification detail | 404,030 | 348,630 | 55,400 | 87 | 30,869 |
+| 17:08:05 | Unmodified stock 0.10.0.1 | Unknown | Unknown | Unknown | 137 | Unknown |
+
+All 137 stock market writes appeared in the same second at 17:09:18. A further 4,816 history
+entries received a fresh timestamp with a Today price and no current market price. The
+stock run has a database diff and screenshot as evidence. Historical diagnostic fields
+carried into that database still describe the earlier Build 4 scan.
+
+All 87 Build 4 market writes were also present after /reload with new timestamps. The
+captured retry phases took 21.965 seconds for the initial read, 30.004 seconds for timed
+retries, and 2.282 seconds for the final pass. Another Build 3 run reported 6m 58s for the
+combined read and retries. That run lacked separate durations for those phases, so the
+source of the extra time is unknown.
+
+### Raw observations
+
+| Capture | Recorded API calls | Recovered after initial read | Unread with positive buyout and quantity |
+| --- | ---: | ---: | ---: |
+| Build 2 at 12:11 | 1,364,906 | 72,728 | 39,311 |
+| Build 3 at 16:04 | 881,935 | 24,991 (9,435 timed, 15,556 final) | 95,827 |
+| Build 4 at 16:40 | 1,349,973 | 69,164 (67,180 timed, 1,984 final) | 55,399 |
+
+Every recovered row in these captures retained its original item ID, quantity, and buyout
+when it became complete. In the Build 4 capture, all 55,400 still-incomplete rows had an
+empty name and no icon. They had no recorded link lookup because the price-only path checks
+the completeness flag before asking for a link. The capture leaves open what a link lookup
+would have returned for them. The Build 4 capture did contain names and links for 1,286
+complete listings ending in “of the Wolf” and 1,014 ending in “of Fire Protection.” The
+incomplete rows still lack that version information on this path.
+
+### Item controls
+
+- **Rosecap, ID 249424.** Before the 16:40 Full scan, Today was 54s 10c and Value was 54s 20c
+  from 16:17:46. After the scan, Today was 49s 97c and Value still carried the same price and
+  timestamp. The capture contains 871 complete listings with 4,363 units and seven
+  incomplete listings reporting 20 units. The representative price from the complete rows
+  was 49s 98c. An offline calculation including the seven reported listings also yielded
+  49s 98c. The subsequent manual single-item Full search saved 49s 98c from 4,408 observed
+  units at 16:48:57. That was a later market snapshot. It confirms the item search can
+  refresh Value and gives a cross-check on price.
+- **Moss Agate, ID 1206.** The 16:40 capture left five incomplete listings with a positive
+  buyout and quantity. After the stock scan, the saved record still held a Today price of
+  10s, no current market price, and its original 16:11:30 timestamp. The tooltip showed
+  Value 10s, age 1h. The per-item unread count in the stock run is unknown.
+
+### Price certainty from a quantity bound
+
+The market price is the middle of the cheapest 5% of units, rounded up to a whole rank.
+For the 16:40 Rosecap snapshot, the 110th-cheapest unit is selected with either 4,363
+known units or 4,383 total units. The known rows have 49s 98c at every rank from 49 through
+312. If an independent check establishes at most 20 missing units for that price key, their
+prices can be arbitrary. The selected unit still corresponds to a known rank between 90
+and 110 and therefore has the same price. The reported quantity is evidence for the
+hypothesis. A separately verified quantity bound is the outstanding condition for using
+this result as a guaranteed write. For suffix gear, the bound also needs to account for
+every unresolved listing that could belong to that version.
+
+## Implemented trials
+
+| Build | Commit | Change and observed result |
+| --- | --- | --- |
+| 1 | `b85b99a` | Saved per-market scan summaries and per-item outcomes. Revealed widespread incomplete rows and distinguished a withheld market price from a failed database write. |
+| 2 | `b8330c8` | Added an opt-in, lossless replication capture. Showed which fields stayed stable when rows became complete and which fields were missing on unresolved rows. |
+| 3 | `27d0a48` | Deduplicated metadata requests by item ID, added a final all-pending read, and attempted independent, complete commodity searches during manual Full scan. The final pass recovered 15,556 rows in one run and only 1,984 in the later Build 4 run. |
+| 4 | `756dfff` | Added the item-keyed result event alongside commodity updates, a five-second verification response wait within the 30-second budget, per-item verification outcomes, and phase timings. The alternate event worked in the fake server test. The live scan still recovered zero verified prices. |
+
+Commodity verification ranks eligible items by readable buyout rows and attempts at most
+40 within a 30-second window. A write requires a matching response, all pages, valid
+positive integer tier data, and a summed quantity equal to the game's reported total.
+Build 3 had two attempts out of 154 eligible in one run and two out of 108 in the captured
+16:04 run, both yielding zero verified prices. Build 4 attempted six of 157 eligible.
+All six ended without a matching response, with zero incomplete-page and zero invalid-tier
+outcomes. The attempted IDs were 765, 6149, 8831, 15412, 15416, and 248692. Rosecap was
+outside those attempts. The log lacks the event and throttle detail needed to distinguish
+a dropped query, late reply, or reply shape the listener could not match. The item-keyed
+result event support is tested, and its usefulness during a live Full scan remains unknown.
+
+Build 4 passed 1,831 checks in each look, the Lua 5.1 syntax check, and lint with zero
+unknown globals. [tests/timing_test.lua](../../tests/timing_test.lua) covers acceptance
+through the item-keyed event, rejection of invalid tiers, and retaining the gear suffix
+gate. The simulated server does not reproduce the live absence of matching replies.
+
+## Controlled comparison
+
+- **Same input offline.** Load the local saved capture and resolve repeated responses using
+  the last full response for each index. Freeze a snapshot at the end of timed retries
+  and another after the final pass. Feed the replication readers the same saved result
+  tuples and recorded links, use the saved item cache for base names, and run each
+  revision's Full scan and history writer against an in-memory copy. The harness used
+  virtual time and a simulated list-ready event, so the comparison isolates how the code
+  handles supplied rows. The timed snapshot gave stock and `65c169e` 346,646 readable rows
+  and 87 saved keys. The final snapshot gave stock, `65c169e`, and Build 4 348,630 readable
+  rows and the exact same 87 keys, with zero mismatches against the live Build 4 saved keys.
+  Neither snapshot produced a Rosecap market write.
+- **Live stock.** Close the game, back up the saved database and current installation, and
+  install the unmodified `308c965` package. At the same Horde auction house, run the manual
+  Full scan and exit to persist the results. Compare updated history keys and scan-time
+  timestamps with the pre-test copy. This reproduced the low number of fresh market
+  prices and the stale Moss Agate record. Restore Build 4 with the game closed and retain
+  both databases for subsequent checks.
+
+Together these controls show that the fork and diagnostic changes are unnecessary to
+reproduce the symptom. The early healthy run lacks a raw capture, and the two live
+versions ran against different snapshots. The controls leave open what changed in the
+client response, timing, item data availability, or auction population.
+
+## Capturing another run
+
+- With Build 4, open the target auction house and run `/aux debug scan raw arm` before
+  clicking **Full scan**. It arms one capture and replaces the previous dump when that scan
+  starts. After completion, use `/aux debug scan` for the summary, and
+  `/aux debug scan 249424` or `/aux debug scan 1206` for item results. Reload or log out to
+  persist both the summary and the capture. `/aux debug scan raw` reports capture status.
+- The optional `auxForever_ScanDump` addon loads on demand and writes
+  `AUX_FOREVER_SCAN_DUMP` to its own account SavedVariables file. Main diagnostics work
+  independently. The public release workflow packages only `auxForever`. Local debug ZIPs
+  include the optional addon. The raw capture is the ordered responses the addon actually
+  received from `GetNumReplicateItems`, `GetReplicateItemInfo`,
+  `GetReplicateItemLink`, and `GetReplicateItemTimeLeft` when each was called. It preserves
+  return positions, nils, flags, and phase markers using a string dictionary and references
+  to repeated responses. Its scope ends at replication. Independent commodity query
+  responses, unmatched auction-house events, and unread-row link probes are outside it.
+- Copy the capture before arming another scan. Decode a trusted local file with
+  `lua5.1 tests/tools/decode_scan_dump.lua /path/to/auxForever_ScanDump.lua`.
+  It streams one JSON object per response and checks the total response count. Keep the
+  source and decoded capture outside Git. Record sanitized counts, item IDs, build
+  provenance, and test conclusions here. The latest capture was about 45.7 MB on disk.
+
+## Next discriminating checks
+
+1. Trace the independent commodity queries around the end of a manual Full scan. Record
+   the actual send, throttle readiness and drops, event names and payload shape, their
+   relation to the requested item key, timestamps, page-completeness flag, and tier totals.
+   Compare a known single-item search for Rosecap or Moss Agate in the same session.
+   Keep the trace diagnostic until it identifies a response that can be validated.
+2. Test whether a small set of still-incomplete replication rows exposes a usable link or
+   version through a separate lookup, and whether an independent result establishes their
+   quantity bounds. Record the returned fields as evidence before using them to authorize
+   a history write. Keep unknown-version gear protected.
+3. For each trial, compare the earliest usable client response, the count of still-unread
+   rows, and the market keys actually persisted after reload. Report phase timing with the
+   raw capture enabled and without it when useful. One market value saved can represent
+   many listing rows, so measure both.
+4. Close the case after a reliably reproduced explanation or a verified mitigation. For
+   a mitigation, record live refreshes of affected items, why the writes are safe, persisted
+   results after reload, and automated coverage of incomplete pages, unknown suffixes,
+   and quantity or tier inconsistencies. Document any remaining client-side uncertainty.

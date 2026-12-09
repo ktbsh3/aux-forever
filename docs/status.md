@@ -1,6 +1,6 @@
 # Status
 
-Last updated 2026-12-02, Tyler's time (**`0.10.0.1`** released on `main` 2026-12-02; **auxForever
+Last updated 2026-12-08, Tyler's time (**`0.10.0.1`** released on `main` 2026-12-02; **auxForever
 Companion `v1.0.0`** live, **`v1.0.1`** opt-in startup candidate built on `gemini/companion-v1.0.1`
 awaiting Tyler's Windows test + VirusTotal check).
 
@@ -9,6 +9,12 @@ released, move its notes to `docs/status-history.md` (everything before 2026-11-
 build-by-build log are there).
 
 ## Start here (next session)
+
+**Open case, Full scan leaves market Values stale (2026-12-08):** stock 0.10.0.1 reproduced
+the symptom, and stock, the pre-debug fork, and Build 4 chose the same saved keys in a
+replay. Build 4 is restored. The next check is to trace the independent commodity queries
+and determine why they yielded zero matching responses during Full scan. See the
+[case file](cases/full-scan-stale-market-values.md) and [open case index](cases/README.md).
 
 **Blackwater profession profit (2026-12-07):** the profession window shows a second profit
 figure using the cheapest saved prices for each ingredient across both houses and unlimited

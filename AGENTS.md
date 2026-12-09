@@ -114,6 +114,17 @@ the reviewer. The takeover brief, with everything Claude knew: `docs/takeover-20
 - Only one agent works on a branch at a time. If two run at once, use two branches.
 - Commit messages: a short summary line, then plain sentences on what and why. No em dashes.
 
+### Investigation case files
+
+- Check the [case index](docs/cases/README.md) at the start of a session and read any open
+  case that overlaps the files or behavior you will work on.
+- Keep open cases current with findings, attempted fixes, successful and unsuccessful
+  trials, and the next check. Record the build or commit, test setup, steps, and observed
+  result. Mark hypotheses and record the evidence needed to resolve them.
+- Track case updates in Git alongside the investigation. Update the index when opening or
+  closing a case, and record the evidence that supports closure. Keep raw auction captures,
+  SavedVariables, backups, and private player details out of Git.
+
 ### Wrapping up a session (Tyler, 2026-10-09)
 
 When Tyler says or hints that he is stopping ("done for the night", "getting off", "that's it for
