@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Author: shirsig
 ## Title: auxForever
-## Version: forever-0.10.0.1-blackwater.7
+## Version: forever-0.10.0.1-blackwater.8
 ## Notes: aux by shirsig, re-imagined by a fan
 ## SavedVariables: aux
 ## OptionalDeps: auxForever_AppData

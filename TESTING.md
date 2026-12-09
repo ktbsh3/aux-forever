@@ -8,22 +8,19 @@ saved is exported in `docs/test-results/test-page-results.md`.
 
 If BugSack shows an error at any point, copy its full text into that step's note.
 
-## Current build · Blackwater Build 7 (2026-12-09)
+## Current build · Blackwater Build 8 (2026-12-09)
 
-Package `build/auxForever-blackwater-0.10.0.1-build7.zip`. Use `/reload` over Build 6.
-Type `/aux settings` and check for **0.10.0.1-blackwater.7** next to the logo.
+Package `build/auxForever-blackwater-0.10.0.1-build8.zip`. Use `/reload` over Build 7.
+Type `/aux settings` and check for **0.10.0.1-blackwater.8** next to the logo.
 
-1. Open the Horde auction house and check that the aux footer says **Horde**.
-2. Type `/aux debug scan rosecap arm` in chat and press Enter. Look for **Rosecap trace
-   armed for the next manual Full scan**.
-3. Click **Full scan** in aux's top bar. After **Full scan complete** appears in chat, keep
-   the auction house open and wait ten more seconds for late replies.
-4. Type `/aux debug scan rosecap show` and capture the Rosecap lines through **Full scan
-   decision** and any **Full scan saved Rosecap** line. If chat says **Rosecap had no
-   identified unread listings**, capture that line. The two manual Full searches are
-   already recorded in the [case](docs/cases/full-scan-stale-market-values.md).
+1. At the Horde auction house, click **Full scan** in aux's top bar when it is available.
+2. Wait for **Full scan complete** in chat. The commodity check shows **up to 180s total**
+   while it searches eligible items. A scan can finish earlier if it reaches its candidate limit.
+3. Type `/aux debug scan` and capture **Commodity searches**, **Commodity verification took**,
+   and **Verification failures**. The first line shows how many candidates the scan tried.
+   The second shows how long those checks actually took.
 
-For a separate raw replication capture, use `/aux debug scan raw arm` before step 3.
+For a separate raw replication capture, use `/aux debug scan raw arm` before step 1.
 The Rosecap trace works independently of the raw capture.
 
 ## Blackwater local fork (2026-12-06)

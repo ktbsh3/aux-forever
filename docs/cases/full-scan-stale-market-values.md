@@ -14,8 +14,8 @@ item ID. The same save rule is present in stock. Replaying a captured response t
 the pre-debug fork, and Build 4 produced the same 87 saved keys. A separate live stock Full
 scan reproduced the small number of fresh market prices and left Moss Agate stale. The evidence
 establishes why these prices were withheld. Why auction replication left so many rows incomplete
-on these runs remains open, as does the reason independent verification searches yielded no
-matching responses in the live trials.
+on these runs remains open. Build 7 recovered Rosecap from a complete independent response
+using its exact browse key. The other verification queries still need an explanation.
 
 Keep the completeness safeguards for now. A targeted Rosecap search saved a complete price
 after the Full scan withheld it. The captured Rosecap price distribution also shows a possible
@@ -168,7 +168,8 @@ every unresolved listing that could belong to that version.
 | 4 | `756dfff` | Added the item-keyed result event alongside commodity updates, a five-second verification response wait within the 30-second budget, per-item verification outcomes, and phase timings. The alternate event worked in the fake server test. The live scan still recovered zero verified prices. |
 | 5 | `forever-0.10.0.1-blackwater.5` | Adds a one-shot verification trace and a manual Full Rosecap search control. Live, Rosecap failed eligibility during Full scan. The manual control used a key with item level 45 and saved a price. |
 | 6 | `forever-0.10.0.1-blackwater.6` | An armed scan performed a bounded exact browse and found the real Rosecap key. The metadata check rejected it before a send. A manual Full search used the same key and saved a price. |
-| 7 | `forever-0.10.0.1-blackwater.7` | The armed scan queries the exact Rosecap browse key and requires a fresh, matching commodity update before validating the complete tiers. Live test pending. |
+| 7 | `forever-0.10.0.1-blackwater.7` | The armed scan queried the exact Rosecap browse key and saved the price from a fresh, matching commodity update. It recovered one commodity price. |
+| 8 | `forever-0.10.0.1-blackwater.8` | The overall verification limit is three minutes. The report records time used. The existing per-response wait, candidate cap and validation gates apply. Live test pending. |
 
 Commodity verification ranks eligible items by readable buyout rows and attempts at most
 40 within a 30-second window. A write requires a matching response, all pages, valid
@@ -286,6 +287,35 @@ copies. Build 7 passed 1,848 checks in both looks, syntax and lint. The 400-sess
 randomized run passed 6,364 checks with zero errors. Build 6 was backed up and all
 64 installed Build 7 files were verified against the zip.
 
+### Build 7 live Rosecap recovery
+
+The Horde Full scan showed 354,059 auctions recorded in 1m 17s, 4,039 market prices
+saved, and 7,693 unread auctions. It tried seven commodity candidates and recovered
+one price. The armed lookup found key `249424/45/0/0` in 0.155 seconds. Metadata was
+unavailable. The query waited 0.508 seconds for readiness and the matching numeric
+commodity update arrived 0.111 seconds after send. The scan validated 153 complete
+tiers containing 2,266 units and saved 36s 22c for Rosecap.
+
+The live result confirms the exact-key recovery for Rosecap. The ordinary candidate
+failures and the source of the incomplete replication rows remain open.
+
+### Build 8 verification window
+
+The preceding 30-second ceiling reached about six unresponsive candidates at five
+seconds each. Build 8 gives a manual Full scan up to 180 seconds for commodity
+verification. This leaves room for about 36 five-second waits if every request is
+silent. Throttle waits, extra result pages and an armed Rosecap lookup also use the
+same budget. The phase ends earlier if it finishes the eligible candidates, reaches
+the 40-candidate limit, or the scan stops. The five-second response wait, matching
+response rules, completeness checks and tier validation still apply.
+
+The automated timing test recovered a commodity after seven five-second waits. It also
+checked that silent requests stop at 180 seconds, responsive searches stop at 40
+candidates, and cancellation prevents further sends. Reverting the budget to 30 seconds
+made the extension checks fail. Both looks passed 1,857 checks, syntax and lint passed,
+and 400 randomized sessions passed 6,373 checks. Build 7 was backed up and all 64
+installed Build 8 files were verified against the zip.
+
 ## Controlled comparison
 
 - **Same input offline.** Load the local saved capture and resolve repeated responses using
@@ -312,8 +342,9 @@ client response, timing, item data availability, or auction population.
 
 ## Capturing another run
 
-- With Build 7, use the [current in-game checklist](../../TESTING.md) to trace Rosecap
-  verification during one Horde auction house visit. Builds 5 and 6 supply the manual control.
+- With Build 8, run the [current in-game checklist](../../TESTING.md) and capture
+  the attempt count, recovered prices and verification duration from `/aux debug scan`.
+  Build 7 verified the armed Rosecap path. Builds 5 and 6 supply the manual control.
   The trace records verification eligibility, actual query keys, throttle readiness and
   first events of each observed type and match state. It keeps observing for ten seconds
   after each search ends or until the auction house closes. Result snapshots record the
@@ -343,11 +374,10 @@ client response, timing, item data availability, or auction population.
 
 ## Next discriminating checks
 
-1. Run Build 7 at the Horde auction house. Compare Rosecap's looked-up key, throttle
-   outcomes, response events and reported tier totals with the earlier manual Full searches.
-   Record whether verification sent the key and if a matching response arrived before
-   the cutoff, after the cutoff, or during neither observation window. Record the Full
-   scan's saved price or the reason it skipped verification.
+1. Run Build 8 at the Horde auction house. Compare the number of attempted candidates,
+   matching answers and saved prices with earlier builds. Record how long verification took.
+   A larger attempt count with zero matching replies would narrow the remaining issue to
+   the request and response path rather than the overall budget.
 2. Test whether a small set of still-incomplete replication rows exposes a usable link or
    version through a separate lookup, and whether an independent result establishes their
    quantity bounds. Record the returned fields as evidence before using them to authorize

@@ -29,7 +29,7 @@ M.PRIORITY_USER = 3       -- explicit Search, Post, Auctions, Buy refresh (defau
 
 local TIMEOUT = 20
 local COMMODITY_VERIFY_LIMIT = 40
-local COMMODITY_VERIFY_SECONDS = 30
+local COMMODITY_VERIFY_SECONDS = 180
 local COMMODITY_VERIFY_REQUEST_SECONDS = 5
 local ROSECAP = 249424
 local ROSECAP_BROWSE_SECONDS = 5
@@ -385,6 +385,10 @@ function M.full_scan_report(item_id, key)
     if log.verification_attempts then
         tinsert(lines, format('Commodity searches: %d verified prices saved from %d attempts (%d eligible).',
             log.verified or 0, log.verification_attempts, log.verification_candidates))
+    end
+    if log.verification_seconds then
+        tinsert(lines, format('Commodity verification took %s (limit %s).',
+            format_seconds(log.verification_seconds), format_seconds(log.verification_budget)))
     end
     if log.verification_failures then
         local failures = log.verification_failures
@@ -1339,7 +1343,8 @@ local function lookup_rosecap_key(trace, deadline)
 end
 
 local function verify_commodity_prices(candidates, scan_state, log, rosecap_unread)
-    local deadline = GetTime() + COMMODITY_VERIFY_SECONDS
+    local started = GetTime()
+    local deadline = started + COMMODITY_VERIFY_SECONDS
     local trace = scan_state.rosecap_trace
     local on_verify = scan_state.params.on_verify or pass
     if trace and rosecap_unread then
@@ -1421,6 +1426,8 @@ local function verify_commodity_prices(candidates, scan_state, log, rosecap_unre
             end
         end
     end
+    log.verification_seconds = GetTime() - started
+    log.verification_budget = COMMODITY_VERIFY_SECONDS
     if trace then trace.verification_result = log.verification_results[ROSECAP] end
 end
 

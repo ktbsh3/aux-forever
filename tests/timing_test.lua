@@ -2379,6 +2379,90 @@ return function(env)
     server:restore()
   end)
 
+  try('Full scan commodity verification respects its wider budget and candidate limit', function()
+    local a, h, scan = module('aux'), module('aux.core.history'), module('aux.core.scan')
+    local server = new_server(env)
+    local base, count, silent, attempts = 997050, 0, 0, {}
+    for offset = 1, 45 do
+      local id = base + offset
+      server.items[id] = {name = 'Verification Test ' .. offset, commodity = true}
+      server.listings[id] = {{price = 500 + offset, quantity = 10}}
+    end
+    server:install()
+    local C = G.C_AuctionHouse
+    local send = C.SendSearchQuery
+    rawset(C, 'SendSearchQuery', function(key, ...)
+      attempts[#attempts + 1] = {at = G.GetTime(), id = key.itemID}
+      if #attempts > silent then return send(key, ...) end
+    end)
+    rawset(C, 'ReplicateItems', function() end)
+    rawset(C, 'GetNumReplicateItems', function() return count end)
+    rawset(C, 'GetReplicateItemInfo', function(index)
+      return '', 1, 10, 1, true, 1, nil, 0, 0, 500, 0, false, nil, 'Seller', nil, 0, base + index + 1, false
+    end)
+
+    local data = a.faction_data
+    local previous_log, previous_blackwater_log = data.full_scan_log, data.blackwater.full_scan_log
+    local previous_cooldown, previous_scan = a.account_data.replicate_time, data.last_full_scan
+    data.blackwater.full_scan_log = nil
+    local advertised_budget
+    local function start(number, ignored)
+      count, silent, attempts = number, ignored, {}
+      scan.start{type = 'list', get_all = true, quiet = true, verify_commodities = true,
+        queries = {{blizzard_query = {}}}, on_verify = function(_, seconds) advertised_budget = seconds end}
+      env.fire('REPLICATE_ITEM_LIST_UPDATE')
+    end
+    local function done() return not scan.is_scanning() end
+    local late_key = (base + 8) .. ':0'
+    start(8, 7)
+    check('commodity verification finishes after using more than the old 30-second budget', server:wait(done, 950))
+    local late = data.full_scan_log
+    check('a candidate reached after seven five-second waits can refresh the price',
+      #attempts == 8 and attempts[8].id == base + 8 and attempts[8].at - attempts[1].at >= 35
+      and late.verification_failures.no_response == 7 and late.verified == 1 and h.latest(late_key, 'faction') == 508)
+    local report = table.concat(scan.full_scan_report(), ' ')
+    check('verification ends when the candidates finish and reports the time used and the limit',
+      advertised_budget == 180 and late.verification_seconds >= 35 and late.verification_seconds < 40
+      and late.verification_budget == 180 and report:find('Commodity verification took', 1, true)
+      and report:find('limit 3m 00s', 1, true))
+
+    start(45, 45)
+    check('verification with silent responses stops at the three-minute ceiling', server:wait(done, 2300))
+    local ceiling = data.full_scan_log
+    check('the timeout bounds attempts and leaves unverified prices intact',
+      ceiling.verification_seconds >= 180 and ceiling.verification_seconds < 181
+      and #attempts >= 35 and #attempts < 40 and ceiling.verification_failures.no_response == #attempts
+      and h.latest(late_key, 'faction') == 508)
+
+    server.delay, server.throttle = 0.1, 0
+    start(45, 0)
+    check('verification with fast replies also stops when it reaches the candidate cap', server:wait(done, 500))
+    local capped = data.full_scan_log
+    check('the candidate cap is still 40 and can finish before the time limit',
+      #attempts == 40 and capped.verification_candidates == 45 and capped.verified == 40
+      and capped.verification_seconds < 180 and h.latest((base + 41) .. ':0', 'faction') == nil)
+
+    start(45, 45)
+    check('verification can be stopped while it waits on the server', server:wait(function() return #attempts == 1 end, 450))
+    scan.abort()
+    server:ticks(70)
+    check('stopping verification clears the scan and prevents later sends',
+      done() and data.full_scan_log.outcome == 'stopped' and #attempts == 1)
+
+    data.full_scan_log, data.blackwater.full_scan_log = previous_log, previous_blackwater_log
+    a.account_data.replicate_time, data.last_full_scan = previous_cooldown, previous_scan
+    for offset = 1, 45 do
+      local id = base + offset
+      data.history[id .. ':0'] = nil
+      a.account_data.items[id] = nil
+      a.account_data.item_ids['verification test ' .. offset] = nil
+    end
+    for _, api in ipairs{'ReplicateItems', 'GetNumReplicateItems', 'GetReplicateItemInfo', 'SendSearchQuery'} do
+      rawset(C, api, nil)
+    end
+    server:restore()
+  end)
+
   try('Blackwater: Sniper searches local listings for faction resale', function()
     local a, h, sniper = module('aux'), module('aux.core.history'), module('aux.tabs.sniper')
     local server = new_server(env)

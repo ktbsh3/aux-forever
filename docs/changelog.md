@@ -6,6 +6,12 @@ CurseForge file's changelog box.
 A change that comes from a player's feedback credits them by in-game name at the end of its line:
 "(suggested by Darkhorse)" or "(reported by Darkhorse)". Who to credit is in `docs/feedback.md`.
 
+## Blackwater Build 8 (2026-12-09, local diagnostic)
+
+- Manual Full scans can spend up to three minutes verifying commodity prices. Each
+  response still has up to five seconds, and a scan checks at most 40 candidates.
+- `/aux debug scan` shows how much time verification used. `/reload` is enough over Build 7.
+
 ## Blackwater Build 7 (2026-12-09, local diagnostic)
 
 - An armed Full scan sends Rosecap's exact auction house key when its listings are unread.
