@@ -274,6 +274,11 @@ Other mails **[Code]**: "Auction expired: X" (item back), "Auction canceled: X",
   from no answer yet. Since 0.8.2.1 `/aux debug` counts the event ("The game announced N of M
   answers itself, J of the K taken after the 1s fallback"). In Tyler's test no answer needed the
   fallback (K was 0), so nothing was changed (outside review, R-05, closed).
+- A manual Full search for Rosecap used the browse key with item level 45 on 2026-12-08.
+  At the item-keyed event the commodity page flag was false. It was true by the
+  commodity receipt and update events in the same response. **[Seen]** Whether the
+  same browse key can produce a complete response during Full scan is **[Unknown]**.
+  [Full scan investigation](cases/full-scan-stale-market-values.md#build-5-live-rosecap-comparison)
 - Where a Full search's time goes: `linen`, 36 items, 24.0 s in all: 17.8 s waiting for the game's
   request limit, 6.0 s for the server's answers, 0.2 s for the item list (2026-11-11). **[Seen]**
 - Measured again after launch (Tyler, 2026-11-17, `/aux debug list`): 25,706 items in 37.7 seconds

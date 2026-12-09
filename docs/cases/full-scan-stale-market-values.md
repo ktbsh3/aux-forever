@@ -165,7 +165,8 @@ every unresolved listing that could belong to that version.
 | 2 | `b8330c8` | Added an opt-in, lossless replication capture. Showed which fields stayed stable when rows became complete and which fields were missing on unresolved rows. |
 | 3 | `27d0a48` | Deduplicated metadata requests by item ID, added a final all-pending read, and attempted independent, complete commodity searches during manual Full scan. The final pass recovered 15,556 rows in one run and only 1,984 in the later Build 4 run. |
 | 4 | `756dfff` | Added the item-keyed result event alongside commodity updates, a five-second verification response wait within the 30-second budget, per-item verification outcomes, and phase timings. The alternate event worked in the fake server test. The live scan still recovered zero verified prices. |
-| 5 | `forever-0.10.0.1-blackwater.5` | Adds a one-shot trace that gives eligible Rosecap the first verification attempt, records the query and its events, and captures an ordinary manual Full Rosecap search at the same auction house. Live test pending. |
+| 5 | `forever-0.10.0.1-blackwater.5` | Adds a one-shot verification trace and a manual Full Rosecap search control. Live, Rosecap failed eligibility during Full scan. The manual control used a key with item level 45 and saved a price. |
+| 6 | `forever-0.10.0.1-blackwater.6` | An armed scan performs a bounded exact browse for unread Rosecap and verifies a single returned commodity key first. The progress wording shows the 30-second budget. Live test pending. |
 
 Commodity verification ranks eligible items by readable buyout rows and attempts at most
 40 within a 30-second window. A write requires a matching response, all pages, valid
@@ -214,6 +215,40 @@ folders were backed up, the five changed files were installed, and all 64 instal
 files were verified against the Build 5 zip. The checklist now verifies the version in
 `/aux settings` after reload and before the live scan.
 
+### Build 5 live Rosecap comparison
+
+The Horde Full scan received 345,858 listings, read 325,264 and left 20,594 unread.
+It saved 390 market prices, withheld 31,092 keys, and saved zero prices through
+verification. Six verification queries sent at item levels 30, 55, 15, 1, 55 and 1.
+All six reached their response wait limit without a matching event. Throttle readiness
+was true at send, and the saved trace has no dropped signals for those requests.
+The progress display stopped at 6/40 because the verification phase used its 30-second
+budget. The scan completed and both traces persisted after reload.
+
+Rosecap had unread listings. The client did not identify the key aux constructed for it
+as a commodity, so verification skipped it. The manual Full search sent key
+`249424/45/0/0` after 0.507 seconds waiting for throttle readiness. At +0.118 seconds,
+`AUCTION_HOUSE_NEW_RESULTS_RECEIVED` carried that key while the commodity page flag was
+false. `COMMODITY_SEARCH_RESULTS_RECEIVED` then came with no payload and the page flag
+true. The matching `COMMODITY_SEARCH_RESULTS_UPDATED` exposed 131 tiers and 5,691 units.
+The manual search saved 52s 40c from those units.
+
+This supports testing the browse key for Rosecap. The trace did not record the exact key
+that failed Rosecap eligibility, and the other timed-out sends had positive item levels.
+The cause of those timeouts is still open.
+
+Build 6 uses a single exact name lookup within a five-second window, inside the existing
+30-second verification budget. It requires a complete item list with one distinct
+Rosecap key that the client classifies as a commodity. Only a fresh, complete commodity
+search with valid tiers and a matching unit total can save the price.
+
+The Build 6 test server rejected the constructed Rosecap key and returned a browse
+key with item level 45. A reported total of 151 against 150 tier units left Value
+unchanged. A complete matching reply in a separate armed Full scan saved 500 copper
+and 150 units. Removing the lookup made the key and refresh checks fail. Both looks passed
+1,846 checks. Lua syntax and lint passed, and 400 randomized sessions at 250 steps
+per session passed 6,362 checks with zero errors.
+
 ## Controlled comparison
 
 - **Same input offline.** Load the local saved capture and resolve repeated responses using
@@ -240,7 +275,7 @@ client response, timing, item data availability, or auction population.
 
 ## Capturing another run
 
-- With Build 5, use the [current in-game checklist](../../TESTING.md) to trace
+- With Build 6, use the [current in-game checklist](../../TESTING.md) to trace
   verification and the manual Full search for Rosecap during one auction house visit.
   The trace records verification eligibility, actual query keys, throttle readiness and
   first events of each observed type and match state. It keeps observing for ten seconds
@@ -271,12 +306,12 @@ client response, timing, item data availability, or auction population.
 
 ## Next discriminating checks
 
-1. Run Build 5 at the Horde auction house. Compare Rosecap's verification key, throttle
+1. Run Build 6 at the Horde auction house. Compare Rosecap's looked-up key, throttle
    outcomes, response events and reported tier totals with the ordinary Full search.
    Record whether verification sent the key and if a matching response arrived before
-   the cutoff, after the cutoff, or during neither observation window. If Rosecap has
-   no unread listings or the client cannot classify it as a commodity, keep the manual
-   result as a control and record why verification skipped it.
+   the cutoff, after the cutoff, or during neither observation window. Record the
+   Full scan's saved price before running the manual control. If Rosecap has no unread
+   listings or verification skipped it, record the reason beside the manual control.
 2. Test whether a small set of still-incomplete replication rows exposes a usable link or
    version through a separate lookup, and whether an independent result establishes their
    quantity bounds. Record the returned fields as evidence before using them to authorize

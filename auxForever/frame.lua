@@ -332,8 +332,10 @@ do
             queries = {{blizzard_query = {}}},
             get_all = true,
             verify_commodities = not auto,
-            on_verify = function(done, total)
-                status_bar:set_text(format('Full scan: verifying commodity prices (%d/%d)...', done, total))
+            on_verify = function(attempt, seconds)
+                local text = attempt == 0 and 'Full scan: finding Rosecap in the auction house item list...'
+                    or format('Full scan: checking commodity prices (attempt %d, up to %ds total)...', attempt, seconds)
+                status_bar:set_text(text)
             end,
             on_scan_start = function()
                 status_bar:update_status(0, 0)

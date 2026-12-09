@@ -8,28 +8,29 @@ saved is exported in `docs/test-results/test-page-results.md`.
 
 If BugSack shows an error at any point, copy its full text into that step's note.
 
-## Current build · Blackwater Build 5 (2026-12-08)
+## Current build · Blackwater Build 6 (2026-12-08)
 
-Use `build/auxForever-blackwater-0.10.0.1-build5.zip`. Open the Forever game folder
+Use `build/auxForever-blackwater-0.10.0.1-build6.zip`. Open the Forever game folder
 from Battle.net. In the checked install, it is `World of Warcraft\_forever_`.
 Extract the zip into that folder's `Interface\AddOns` and replace the existing files.
 The installed manifest should be at `Interface\AddOns\auxForever\auxForever.toc`.
-Use `/reload` over Build 4. Fully restart WoW if this is the first install of either addon in
-the zip. Type `/aux settings` and check for **0.10.0.1-blackwater.5** next to the logo.
-If the version still ends in **.4**, check the extraction folder before starting the scan.
+Use `/reload` over Build 5. Fully restart WoW if this is the first install of either addon in
+the zip. Type `/aux settings` and check for **0.10.0.1-blackwater.6** next to the logo.
+If you see an earlier version, check the extraction folder before starting the scan.
 
 1. Open the Horde auction house and check that the aux footer says **Horde**.
 2. Type `/aux debug scan rosecap arm` in chat and press Enter. Look for **Rosecap trace
    armed for the next manual Full scan**.
 3. Click **Full scan** in aux's top bar. After **Full scan complete** appears in chat, keep
-   the auction house open and wait ten more seconds for late replies.
-4. Open **Search**, click **Full**, type `Rosecap/exact` in the search box, and click
+   the auction house open and wait ten more seconds for late replies. During the scan,
+   the commodity check shows an attempt number and a time limit of 30 seconds.
+4. Type `/aux debug scan rosecap show` before searching for Rosecap manually. Capture the
+   **Rosecap key lookup** and **Full scan decision** lines, including any **Full scan saved
+   Rosecap** line. If Rosecap had no identified unread listings, there will be no lookup line.
+5. Open **Search**, click **Full**, type `Rosecap/exact` in the search box, and click
    **Search**. Wait for the search to finish.
-5. Type `/aux debug scan rosecap show`. Capture the chat from **Rosecap trace** through
-   **Manual Full search**. Include any lines saying **after wait** or **Manual Full search
-   saved**.
-6. Type `/reload`, then type `/aux debug scan rosecap show` again. Confirm the same
-   trace and manual search result are still present.
+6. Type `/reload`, then type `/aux debug scan rosecap show` again. Capture the
+   **Manual Full search** section and confirm the earlier Full scan results still appear.
 
 For a separate raw replication capture, use `/aux debug scan raw arm` before step 3.
 The Rosecap trace works independently of the raw capture.

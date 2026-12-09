@@ -6,6 +6,13 @@ CurseForge file's changelog box.
 A change that comes from a player's feedback credits them by in-game name at the end of its line:
 "(suggested by Darkhorse)" or "(reported by Darkhorse)". Who to credit is in `docs/feedback.md`.
 
+## Blackwater Build 6 (2026-12-08, local diagnostic)
+
+- An armed Rosecap trace can look up the item key from the auction house item list and
+  verify the price using a complete commodity search.
+- The Full scan progress line shows the current attempt and the 30-second verification limit.
+- `/reload` is enough over Build 5.
+
 ## Blackwater Build 5 (2026-12-08, local diagnostic)
 
 - Added an opt-in Rosecap trace for manual Full scans. Eligible Rosecap moves to the first

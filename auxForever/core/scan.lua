@@ -32,6 +32,7 @@ local COMMODITY_VERIFY_LIMIT = 40
 local COMMODITY_VERIFY_SECONDS = 30
 local COMMODITY_VERIFY_REQUEST_SECONDS = 5
 local ROSECAP = 249424
+local ROSECAP_BROWSE_SECONDS = 5
 local ROSECAP_FOLLOW_SECONDS = 10
 
 local state
@@ -211,12 +212,25 @@ function M.rosecap_scan_command(action)
         end
         aux.print(format('Rosecap trace (%s, %s). %s', trace.market == 'blackwater' and 'Blackwater' or aux.faction_label(),
             date('%Y-%m-%d %H:%M:%S', trace.started_at), trace.eligibility or 'Checking the Full scan results.'))
+        if trace.lookup then
+            local lookup = trace.lookup
+            if lookup.outcome then
+                aux.print(format('Rosecap key lookup (%s): %s after %.3fs. Item list key %s.',
+                    lookup.name, lookup.outcome, lookup.seconds, lookup.key or 'unavailable'))
+            else
+                aux.print('Rosecap key lookup has no recorded outcome yet.')
+            end
+        end
         if trace.verification then trace_report(trace.verification, 'Full scan verification') end
         if trace.verification_result then aux.print('Full scan decision: ' .. trace.verification_result .. '.') end
         report_commodity_snapshot('After verification wait', trace.verification_snapshot)
         if trace.validation then
             aux.print(format('Verification read %s units from tiers. Tier validation %s.',
                 tostring(trace.validation.units_read), trace.validation.valid and 'passed' or 'failed'))
+        end
+        if trace.verified_price then
+            aux.print(format('Full scan saved Rosecap at %s copper from %s units.',
+                tostring(trace.verified_price.price), tostring(trace.verified_price.units)))
         end
         if trace.comparison then
             trace_report(trace.comparison, 'Manual Full search')
@@ -880,17 +894,17 @@ function M.last_read_is(item_key)
     return same_item_key(last_read, item_key)
 end
 
-function browse_results(blizzard_query)
+function browse_results(blizzard_query, deadline)
     local events = {'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED', 'AUCTION_HOUSE_BROWSE_RESULTS_ADDED', 'AUCTION_HOUSE_BROWSE_FAILURE'}
     local query = browse_query(blizzard_query)
     last_read = nil
-    local answer = request(function() C_AuctionHouse.SendBrowseQuery(query) end, events)
+    local answer = request(function() C_AuctionHouse.SendBrowseQuery(query) end, events, nil, nil, deadline)
     if not answer or answer == 'AUCTION_HOUSE_BROWSE_FAILURE' then
         return
     end
     local whole = true
     while not C_AuctionHouse.HasFullBrowseResults() do
-        answer = request(function() C_AuctionHouse.RequestMoreBrowseResults() end, events)
+        answer = request(function() C_AuctionHouse.RequestMoreBrowseResults() end, events, nil, nil, deadline)
         if not answer or answer == 'AUCTION_HOUSE_BROWSE_FAILURE' then
             whole = false
             break
@@ -1281,25 +1295,60 @@ local function commodity_verification_candidates(collector)
     return candidates
 end
 
-local function prioritize_rosecap(candidates, collector, trace)
-    if not collector.partial[ROSECAP] then
-        trace.eligibility = 'Rosecap had no identified unread listings.'
+-- Use the exact browse path that yielded a working key in the manual Rosecap control.
+-- Browse supplies the key alone. The verification search still validates the entire price view.
+local function lookup_rosecap_key(trace, deadline)
+    local started = GetTime()
+    local lookup = {name = 'Rosecap'}
+    trace.lookup = lookup
+    local rows, whole = browse_results({name = lookup.name, exact = true}, min(started + ROSECAP_BROWSE_SECONDS, deadline))
+    lookup.seconds = GetTime() - started
+    if not whole or type(rows) ~= 'table' then
+        lookup.outcome = type(rows) == 'table' and 'incomplete item list' or 'no item list'
         return
     end
-    for i, candidate in ipairs(candidates) do
-        if candidate.key.itemID == ROSECAP then
-            trace.eligibility = 'Rosecap was eligible and moved to the first verification attempt.'
-            trace.previous_rank = i
-            tremove(candidates, i)
-            tinsert(candidates, 1, candidate)
-            return
+    local key
+    for _, row in ipairs(rows) do
+        local item_key = row.itemKey
+        if item_key and item_key.itemID == ROSECAP then
+            if key and not same_item_key(item_key, key) then
+                lookup.outcome = 'more than one Rosecap key'
+                return
+            end
+            key = item_key
         end
     end
-    trace.eligibility = 'Rosecap had unread listings. The client did not identify its key as a commodity.'
+    if not key then
+        lookup.outcome = 'Rosecap missing from the item list'
+        return
+    end
+    lookup.key = key_text(key)
+    local details = C_AuctionHouse.GetItemKeyInfo(key)
+    if type(details) ~= 'table' or details.isCommodity ~= true then
+        lookup.outcome = 'the returned key was unavailable or was not classified as a commodity'
+        return
+    end
+    lookup.outcome = 'commodity key ready for verification'
+    return key
 end
 
-local function verify_commodity_prices(candidates, scan_state, log)
+local function verify_commodity_prices(candidates, scan_state, log, rosecap_unread)
     local deadline = GetTime() + COMMODITY_VERIFY_SECONDS
+    local trace = scan_state.rosecap_trace
+    local on_verify = scan_state.params.on_verify or pass
+    if trace and rosecap_unread then
+        on_verify(0, COMMODITY_VERIFY_SECONDS)
+        check_aborted(scan_state)
+        local key = lookup_rosecap_key(trace, deadline)
+        for i, candidate in ipairs(candidates) do
+            if candidate.key.itemID == ROSECAP then
+                trace.previous_rank = i
+                tremove(candidates, i)
+                break
+            end
+        end
+        if key then tinsert(candidates, 1, {key = key}) end
+    end
     local limit = min(#candidates, COMMODITY_VERIFY_LIMIT)
     log.verification_attempts, log.verification_candidates, log.verified = 0, #candidates, 0
     log.verification_results = {}
@@ -1307,7 +1356,7 @@ local function verify_commodity_prices(candidates, scan_state, log)
     log.verification_failures = failures
     for i = 1, limit do
         if GetTime() >= deadline or is_throttled() then break end
-        do (scan_state.params.on_verify or pass)(i, limit) end
+        on_verify(i, COMMODITY_VERIFY_SECONDS)
         check_aborted(scan_state)
         local item_key = candidates[i].key
         local id = item_key.itemID
@@ -1315,8 +1364,8 @@ local function verify_commodity_prices(candidates, scan_state, log)
         log.verification_attempts = i
         -- Require a fresh response and all its tiers. This pass never writes values from replication.
         local complete = request_commodity_results(item_key, nil, deadline, scan_state.trace_phase)
-        if scan_state.rosecap_trace and id == ROSECAP then
-            scan_state.rosecap_trace.verification_snapshot = commodity_snapshot(id)
+        if trace and id == ROSECAP then
+            trace.verification_snapshot = commodity_snapshot(id)
         end
         if complete == nil then
             failures.no_response = failures.no_response + 1
@@ -1345,25 +1394,28 @@ local function verify_commodity_prices(candidates, scan_state, log)
             end
             local key = id .. ':0'
             local reported_units = valid and units > 0 and C_AuctionHouse.GetCommoditySearchResultsQuantity(id)
-            if scan_state.rosecap_trace and id == ROSECAP then
-                scan_state.rosecap_trace.validation = {tiers = tier_count, units_read = units, reported_units = reported_units, valid = valid}
+            local traced = trace and id == ROSECAP
+            if traced then
+                trace.validation = {tiers = tier_count, units_read = units, reported_units = reported_units, valid = valid}
             end
-            if valid and units > 0 and units == reported_units
-               and history.record_view(key, flat, scan_state.market) then
+            local saved, price, amount, at
+            if valid and units > 0 and units == reported_units then
+                saved, price, amount, at = history.record_view(key, flat, scan_state.market)
+            end
+            if saved then
                 log.verified = log.verified + 1
                 log.saved = log.saved + 1
                 if log.results[key] == 'partial' then log.partial = log.partial - 1 end
                 log.results[key] = 'verified'
                 log.verification_results[id] = 'complete search saved'
+                if traced then trace.verified_price = {price = price, units = amount, at = at} end
             else
                 failures.invalid = failures.invalid + 1
                 log.verification_results[id] = 'missing or invalid price tiers, or a quantity mismatch'
             end
         end
     end
-    if scan_state.rosecap_trace then
-        scan_state.rosecap_trace.verification_result = log.verification_results[ROSECAP]
-    end
+    if trace then trace.verification_result = log.verification_results[ROSECAP] end
 end
 
 function replicate()
@@ -1569,7 +1621,11 @@ function replicate()
         check_aborted(scan_state)
     end
     local trace = scan_state.rosecap_trace
-    if trace then prioritize_rosecap(candidates or empty, collector, trace) end
+    local rosecap_unread = trace and collector.partial[ROSECAP]
+    if trace then
+        trace.eligibility = rosecap_unread and 'Rosecap had identified unread listings.'
+            or 'Rosecap had no identified unread listings.'
+    end
     log.phase = 'saving prices'
     local at = GetTime()
     history.finish_collector(collector, #view_handlers > 0 and function(key, flat)
@@ -1589,7 +1645,7 @@ function replicate()
             trace.verification = {}
             scan_state.trace_phase = start_trace_phase(trace.verification)
         end
-        verify_commodity_prices(candidates, scan_state, log)
+        verify_commodity_prices(candidates, scan_state, log, rosecap_unread)
         check_aborted(scan_state)
     end
     finish_full_scan_log(scan_state, count == 0 and 'empty response' or log.unread > 0 and 'completed with unread auctions' or 'completed')
