@@ -1,6 +1,6 @@
 # Status
 
-Last updated 2026-12-08, Tyler's time (**`0.10.0.1`** released on `main` 2026-12-02; **auxForever
+Last updated 2026-12-09, Tyler's time (**`0.10.0.1`** released on `main` 2026-12-02; **auxForever
 Companion `v1.0.0`** live, **`v1.0.1`** opt-in startup candidate built on `gemini/companion-v1.0.1`
 awaiting Tyler's Windows test + VirusTotal check).
 
@@ -14,8 +14,9 @@ build-by-build log are there).
 the symptom, and stock, the pre-debug fork, and Build 4 chose the same saved keys in a
 replay. Build 5 excluded Rosecap during Full scan. The same-visit manual Full search
 used a key with item level 45 and saved a price. Build 6 gives the armed Full scan one
-exact item list lookup for Rosecap if any of its listings are unread. The live test
-will show whether its subsequent Full scan verification can save the price. See the
+exact item list lookup for Rosecap if any of its listings are unread. The active
+Forever install matched all 64 Build 6 files on 2026-12-09. Reload and run the live test
+to see whether Full scan verification can save the price. See the
 [current checklist](../TESTING.md), the
 [case file](cases/full-scan-stale-market-values.md) and [open case index](cases/README.md).
 

@@ -1,7 +1,8 @@
 # Full scan leaves market Values stale
 
 - **Status** Open
-- **Opened and last updated** 2026-12-08 (UTC-07)
+- **Opened** 2026-12-08 (UTC-07)
+- **Last updated** 2026-12-09 (UTC-07)
 - **Scope** Horde auction house on Forever, stock auxForever 0.10.0.1 and the local Blackwater fork.
   The live stock control covers Horde. Separate Blackwater pricing stayed intact during that control.
 
@@ -248,6 +249,10 @@ unchanged. A complete matching reply in a separate armed Full scan saved 500 cop
 and 150 units. Removing the lookup made the key and refresh checks fail. Both looks passed
 1,846 checks. Lua syntax and lint passed, and 400 randomized sessions at 250 steps
 per session passed 6,362 checks with zero errors.
+
+On 2026-12-09 all 64 installed files under the active Forever AddOns folder matched
+the two-addon Build 6 zip. The file set matches Build 5, so a reload is enough to load
+the verified files.
 
 ## Controlled comparison
 

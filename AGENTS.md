@@ -22,8 +22,8 @@ permission by email (quoted in `README.md`); he is not involved in this version.
   else is said with its label ("Blizzard's code shows X; not yet seen in game"). Retail WoW
   knowledge counts as Outside. A new fact goes into that file with its label; an Unknown that
   matters becomes an experiment there for Tyler.
-- The addon is the `auxForever/` folder. Players copy it into
-  `World of Warcraft\_classic_beta_\Interface\AddOns`.
+- The addon is the `auxForever/` folder. Players copy it into the active Forever client's
+  `Interface\AddOns`. The current Forever install uses the `_forever_` folder.
 - Released as a beta on CurseForge (unlisted). Page text and settings: `docs/curseforge.md`,
   paste-ready copy `docs/curseforge-description.md`. Version is in `auxForever/auxForever.toc`
   (`## Version: forever-x.y.z`).
@@ -233,6 +233,12 @@ is still pasted by hand by Tyler (see `docs/curseforge.md`).
 
 Save every local installable zip in `build/`. The zip must contain the `auxForever` folder at
 its top level. Create `build/` first if needed.
+
+Tyler, 2026-12-09: install each new local addon release or test build after it passes its checks.
+Use the active Forever client's `_forever_\Interface\AddOns` and back up the installed addon
+folders before replacing their files. Preserve SavedVariables and verify the installed files
+against the zip. Tell Tyler whether `/reload` or a full restart is needed. Publish only under
+the Releases workflow after Tyler asks.
 
 ```sh
 mkdir -p build
