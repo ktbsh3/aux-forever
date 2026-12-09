@@ -6,7 +6,7 @@ effect. Keep the case in Git with any related code or test changes.
 
 | Status | Case | Pending evidence |
 | --- | --- | --- |
-| Open | [Full scan leaves market Values stale](full-scan-stale-market-values.md) | Run Build 6 at the Horde auction house and compare the looked-up Rosecap key and verification with the manual Full search. Explain the incomplete client responses. |
+| Open | [Full scan leaves market Values stale](full-scan-stale-market-values.md) | Run one armed Build 7 Horde Full scan to see whether Rosecap's exact browse key returns complete commodity tiers. Explain the incomplete client responses. |
 
 Record the build or commit, setup, procedure, observed result, interpretation, and next
 discriminating check. Add concrete counts, relevant dates, and links to code or tests. Keep player

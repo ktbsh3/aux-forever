@@ -12,11 +12,11 @@ build-by-build log are there).
 
 **Open case, Full scan leaves market Values stale (2026-12-08):** stock 0.10.0.1 reproduced
 the symptom, and stock, the pre-debug fork, and Build 4 chose the same saved keys in a
-replay. Build 5 excluded Rosecap during Full scan. The same-visit manual Full search
-used a key with item level 45 and saved a price. Build 6 gives the armed Full scan one
-exact item list lookup for Rosecap if any of its listings are unread. The active
-Forever install matched all 64 Build 6 files on 2026-12-09. Reload and run the live test
-to see whether Full scan verification can save the price. See the
+replay. Build 6 found Rosecap's exact browse key during Full scan. The metadata
+check skipped it, then the manual Full search used the same key and saved a price.
+Build 7 sends the exact key for unread Rosecap in an armed scan and waits for a
+matching commodity update. All 64 Build 7 files are installed and verified. After
+reload, run one armed Horde Full scan. See the
 [current checklist](../TESTING.md), the
 [case file](cases/full-scan-stale-market-values.md) and [open case index](cases/README.md).
 

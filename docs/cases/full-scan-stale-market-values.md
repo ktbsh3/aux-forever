@@ -167,7 +167,8 @@ every unresolved listing that could belong to that version.
 | 3 | `27d0a48` | Deduplicated metadata requests by item ID, added a final all-pending read, and attempted independent, complete commodity searches during manual Full scan. The final pass recovered 15,556 rows in one run and only 1,984 in the later Build 4 run. |
 | 4 | `756dfff` | Added the item-keyed result event alongside commodity updates, a five-second verification response wait within the 30-second budget, per-item verification outcomes, and phase timings. The alternate event worked in the fake server test. The live scan still recovered zero verified prices. |
 | 5 | `forever-0.10.0.1-blackwater.5` | Adds a one-shot verification trace and a manual Full Rosecap search control. Live, Rosecap failed eligibility during Full scan. The manual control used a key with item level 45 and saved a price. |
-| 6 | `forever-0.10.0.1-blackwater.6` | An armed scan performs a bounded exact browse for unread Rosecap and verifies a single returned commodity key first. The progress wording shows the 30-second budget. Live test pending. |
+| 6 | `forever-0.10.0.1-blackwater.6` | An armed scan performed a bounded exact browse and found the real Rosecap key. The metadata check rejected it before a send. A manual Full search used the same key and saved a price. |
+| 7 | `forever-0.10.0.1-blackwater.7` | The armed scan queries the exact Rosecap browse key and requires a fresh, matching commodity update before validating the complete tiers. Live test pending. |
 
 Commodity verification ranks eligible items by readable buyout rows and attempts at most
 40 within a 30-second window. A write requires a matching response, all pages, valid
@@ -254,6 +255,37 @@ On 2026-12-09 all 64 installed files under the active Forever AddOns folder matc
 the two-addon Build 6 zip. The file set matches Build 5, so a reload is enough to load
 the verified files.
 
+### Build 6 live Rosecap comparison
+
+The 08:28:31 Horde Full scan on 2026-12-09 received 355,841 listings, read 348,098
+and left 7,743 unread. It saved 3,875 market prices, withheld 25,753 keys, and
+saved zero prices through verification. All six attempted requests ended without
+a matching response. Rosecap had identified unread listings. The exact browse
+returned key `249424/45/0/0` in 0.206 seconds. The immediate metadata check was
+unavailable or lacked a positive commodity flag, so the scan sent no Rosecap query.
+Build 6 reported both metadata cases together.
+
+The manual Full search sent the same key after 0.501 seconds waiting for the
+throttle. The matching commodity update arrived 0.152 seconds after send with all
+141 tiers and 2,074 units. It saved 38s 04c. The generic item-key event preceded
+the update while the page-completeness flag was false, as in Build 5.
+
+Build 7 records the metadata state and sends the exact looked-up key for the
+armed Rosecap experiment. It requires a Rosecap-specific commodity update or add
+event, complete pages, valid tiers, and a tier sum equal to the reported total.
+The generic item-key notification alone cannot save a quote, even when old tiers
+are present. The two prior manual controls establish the key and event shape for
+this item. Whether the client responds during verification in Full scan remains
+open, along with the failures for the other six queries.
+
+The automated checks cover both unavailable and negative metadata, rejected cached
+tiers after a generic key event, a rejected quantity mismatch, and a complete
+matching commodity reply that saves Value. Restoring the immediate metadata gate
+or accepting the generic key event made the corresponding checks fail in isolated
+copies. Build 7 passed 1,848 checks in both looks, syntax and lint. The 400-session
+randomized run passed 6,364 checks with zero errors. Build 6 was backed up and all
+64 installed Build 7 files were verified against the zip.
+
 ## Controlled comparison
 
 - **Same input offline.** Load the local saved capture and resolve repeated responses using
@@ -280,8 +312,8 @@ client response, timing, item data availability, or auction population.
 
 ## Capturing another run
 
-- With Build 6, use the [current in-game checklist](../../TESTING.md) to trace
-  verification and the manual Full search for Rosecap during one auction house visit.
+- With Build 7, use the [current in-game checklist](../../TESTING.md) to trace Rosecap
+  verification during one Horde auction house visit. Builds 5 and 6 supply the manual control.
   The trace records verification eligibility, actual query keys, throttle readiness and
   first events of each observed type and match state. It keeps observing for ten seconds
   after each search ends or until the auction house closes. Result snapshots record the
@@ -311,12 +343,11 @@ client response, timing, item data availability, or auction population.
 
 ## Next discriminating checks
 
-1. Run Build 6 at the Horde auction house. Compare Rosecap's looked-up key, throttle
-   outcomes, response events and reported tier totals with the ordinary Full search.
+1. Run Build 7 at the Horde auction house. Compare Rosecap's looked-up key, throttle
+   outcomes, response events and reported tier totals with the earlier manual Full searches.
    Record whether verification sent the key and if a matching response arrived before
-   the cutoff, after the cutoff, or during neither observation window. Record the
-   Full scan's saved price before running the manual control. If Rosecap has no unread
-   listings or verification skipped it, record the reason beside the manual control.
+   the cutoff, after the cutoff, or during neither observation window. Record the Full
+   scan's saved price or the reason it skipped verification.
 2. Test whether a small set of still-incomplete replication rows exposes a usable link or
    version through a separate lookup, and whether an independent result establishes their
    quantity bounds. Record the returned fields as evidence before using them to authorize

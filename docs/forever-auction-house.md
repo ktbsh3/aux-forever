@@ -276,8 +276,9 @@ Other mails **[Code]**: "Auction expired: X" (item back), "Auction canceled: X",
   fallback (K was 0), so nothing was changed (outside review, R-05, closed).
 - A manual Full search for Rosecap used the browse key with item level 45 on 2026-12-08.
   At the item-keyed event the commodity page flag was false. It was true by the
-  commodity receipt and update events in the same response. **[Seen]** Whether the
-  same browse key can produce a complete response during Full scan is **[Unknown]**.
+  commodity receipt and update events in the same response. The 2026-12-09 manual
+  control showed the same sequence. **[Seen]** Whether the same browse key can produce
+  a complete response during Full scan is **[Unknown]**.
   [Full scan investigation](cases/full-scan-stale-market-values.md#build-5-live-rosecap-comparison)
 - Where a Full search's time goes: `linen`, 36 items, 24.0 s in all: 17.8 s waiting for the game's
   request limit, 6.0 s for the server's answers, 0.2 s for the item list (2026-11-11). **[Seen]**

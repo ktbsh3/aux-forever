@@ -217,6 +217,7 @@ function M.rosecap_scan_command(action)
             if lookup.outcome then
                 aux.print(format('Rosecap key lookup (%s): %s after %.3fs. Item list key %s.',
                     lookup.name, lookup.outcome, lookup.seconds, lookup.key or 'unavailable'))
+                if lookup.metadata then aux.print('Rosecap key metadata: ' .. lookup.metadata .. '.') end
             else
                 aux.print('Rosecap key lookup has no recorded outcome yet.')
             end
@@ -948,14 +949,15 @@ local function read_rows(count, get, make)
 end
 
 -- nil means the first request failed. False means some results arrived but a page is missing.
-local function request_commodity_results(item_key, cached, deadline, phase)
+local function request_commodity_results(item_key, cached, deadline, phase, require_commodity_event)
     local item_id = item_key.itemID
-    local events = deadline and {commodity_events[1], commodity_events[2], 'AUCTION_HOUSE_NEW_RESULTS_RECEIVED'}
+    local allow_key_event = deadline and not require_commodity_event
+    local events = allow_key_event and {commodity_events[1], commodity_events[2], 'AUCTION_HOUSE_NEW_RESULTS_RECEIVED'}
         or commodity_events
     local function match(result)
         if result == item_id then return true end
         -- The item-keyed event can acknowledge an unchanged result without an update event.
-        return deadline and type(result) == 'table' and same_item_key(result, item_key)
+        return allow_key_event and type(result) == 'table' and same_item_key(result, item_key)
             and C_AuctionHouse.HasFullCommoditySearchResults(item_id)
     end
     local context = phase and {phase = phase, item_key = item_key, operation = 'SendSearchQuery'}
@@ -1324,11 +1326,15 @@ local function lookup_rosecap_key(trace, deadline)
     end
     lookup.key = key_text(key)
     local details = C_AuctionHouse.GetItemKeyInfo(key)
-    if type(details) ~= 'table' or details.isCommodity ~= true then
-        lookup.outcome = 'the returned key was unavailable or was not classified as a commodity'
-        return
+    if type(details) == 'table' then
+        lookup.metadata = details.isCommodity == true and 'commodity'
+            or details.isCommodity == false and 'not classified as a commodity' or 'commodity flag missing'
+    else
+        lookup.metadata = 'unavailable'
     end
-    lookup.outcome = 'commodity key ready for verification'
+    -- The in-game Full search confirmed Rosecap is a commodity with this browse key.
+    -- In the armed probe its own commodity result event and complete tiers establish eligibility.
+    lookup.outcome = 'found the exact Rosecap key'
     return key
 end
 
@@ -1360,11 +1366,12 @@ local function verify_commodity_prices(candidates, scan_state, log, rosecap_unre
         check_aborted(scan_state)
         local item_key = candidates[i].key
         local id = item_key.itemID
+        local traced = trace and id == ROSECAP
         last_read = item_key
         log.verification_attempts = i
         -- Require a fresh response and all its tiers. This pass never writes values from replication.
-        local complete = request_commodity_results(item_key, nil, deadline, scan_state.trace_phase)
-        if trace and id == ROSECAP then
+        local complete = request_commodity_results(item_key, nil, deadline, scan_state.trace_phase, traced)
+        if traced then
             trace.verification_snapshot = commodity_snapshot(id)
         end
         if complete == nil then
@@ -1394,7 +1401,6 @@ local function verify_commodity_prices(candidates, scan_state, log, rosecap_unre
             end
             local key = id .. ':0'
             local reported_units = valid and units > 0 and C_AuctionHouse.GetCommoditySearchResultsQuantity(id)
-            local traced = trace and id == ROSECAP
             if traced then
                 trace.validation = {tiers = tier_count, units_read = units, reported_units = reported_units, valid = valid}
             end

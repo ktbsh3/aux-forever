@@ -6,6 +6,13 @@ CurseForge file's changelog box.
 A change that comes from a player's feedback credits them by in-game name at the end of its line:
 "(suggested by Darkhorse)" or "(reported by Darkhorse)". Who to credit is in `docs/feedback.md`.
 
+## Blackwater Build 7 (2026-12-09, local diagnostic)
+
+- An armed Full scan sends Rosecap's exact auction house key when its listings are unread.
+  The trace shows the metadata response and requires a matching commodity event and
+  complete tier totals before the scan saves Value.
+- `/reload` is enough over Build 6.
+
 ## Blackwater Build 6 (2026-12-08, local diagnostic)
 
 - An armed Rosecap trace can look up the item key from the auction house item list and

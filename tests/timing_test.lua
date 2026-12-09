@@ -2218,8 +2218,12 @@ return function(env)
     rawset(C, 'GetReplicateItemLink', function(index) return server:link(rows[index + 1][1]) end)
     rawset(G, 'C_Timer', {After = function(seconds, f) server:after(seconds, f) end})
     local original_key_info, get_browse, send_browse = C.GetItemKeyInfo, C.GetBrowseResults, C.SendBrowseQuery
+    local rose_metadata = 'unavailable'
     rawset(C, 'GetItemKeyInfo', function(key)
-      if key.itemID == rose and key.itemLevel == 0 then return {isCommodity = false} end
+      if key.itemID == rose then
+        if key.itemLevel == 0 or rose_metadata == 'negative' then return {isCommodity = false} end
+        if rose_metadata == 'unavailable' then return nil end
+      end
       return original_key_info(key)
     end)
     rawset(C, 'GetBrowseResults', function()
@@ -2254,8 +2258,13 @@ return function(env)
     local send = C.SendSearchQuery
     local rose_sends = 0
     local send_order = {}
+    local generic_signal_only
     rawset(C, 'SendSearchQuery', function(key, ...)
       send_order[#send_order + 1] = key.itemID
+      if key.itemID == rose and generic_signal_only then
+        env.fire('AUCTION_HOUSE_NEW_RESULTS_RECEIVED', key)
+        return
+      end
       if key.itemID == rose and rose_sends < 2 then
         rose_sends = rose_sends + 1
         if rose_sends == 1 then
@@ -2278,7 +2287,7 @@ return function(env)
     local first, second = phase and phase.requests[1], phase and phase.requests[2]
     check('verification browses for the actual Rosecap key when the constructed key failed eligibility',
       exact_rose_browses == 1 and trace and trace.lookup and trace.lookup.key == 'key 249424/45/0/0'
-      and trace.lookup.outcome == 'commodity key ready for verification'
+      and trace.lookup.outcome == 'found the exact Rosecap key' and trace.lookup.metadata == 'unavailable'
       and send_order[1] == rose and send_order[2] == rose and send_order[3] == other)
     check('the trace records the real request key, readiness, and the drop before the retry',
       first and first.sent and first.ready_at_send and first.key == 'key 249424/45/0/0'
@@ -2297,6 +2306,7 @@ return function(env)
     server:ticks(105)
     check('the verification trace removes its temporary listeners', phase and phase.observed_until and a.listener_count() == listeners_before)
 
+    rose_metadata = 'ready'
     aux.set_tab(1)
     search.frame:Show()
     search.update_mode(search.NORMAL_MODE)
@@ -2315,6 +2325,19 @@ return function(env)
       and report:find('Manual Full search saved 650 copper from 150 units', 1, true))
     server:ticks(105)
 
+    rose_metadata = 'negative'
+    generic_signal_only = true
+    h.record_view(rose_key, {660, 150}, 'faction')
+    G.SlashCmdList.AUX('debug scan rosecap arm')
+    start(true)
+    check('the armed Rosecap verification finishes with only a generic key event', server:wait(function() return not scan.is_scanning() end, 450))
+    local previously_cached = data.rosecap_trace
+    local generic = previously_cached and previously_cached.verification.requests[1].events[1]
+    check('the generic key event alone cannot save cached Rosecap results',
+      generic and generic.event == 'AUCTION_HOUSE_NEW_RESULTS_RECEIVED' and not generic.matched and generic.snapshot.full
+      and previously_cached.verified_price == nil and h.latest(rose_key, 'faction') == 660)
+    generic_signal_only = false
+
     server.listings[rose] = {{price = 500, quantity = 50}, {price = 550, quantity = 100}}
     local reported_quantity = C.GetCommoditySearchResultsQuantity
     rawset(C, 'GetCommoditySearchResultsQuantity', function(id)
@@ -2326,15 +2349,16 @@ return function(env)
     local invalid = data.rosecap_trace
     check('the real browse key cannot authorize a price when reported units do not match',
       invalid and invalid.validation and invalid.validation.units_read == 150
-      and invalid.validation.reported_units == 151 and invalid.verified_price == nil and h.latest(rose_key, 'faction') == 650)
+      and invalid.validation.reported_units == 151 and invalid.verified_price == nil and h.latest(rose_key, 'faction') == 660)
     rawset(C, 'GetCommoditySearchResultsQuantity', reported_quantity)
 
     G.SlashCmdList.AUX('debug scan rosecap arm')
     start(true)
     check('the armed Rosecap verification finishes with a complete reply', server:wait(function() return not scan.is_scanning() end, 450))
     local verified = data.rosecap_trace
-    check('verification saves a refreshed Rosecap price using a complete response to the actual browse key',
+    check('a complete commodity reply can verify the exact Rosecap key with negative metadata',
       verified and verified.verified_price and verified.verified_price.price == 500 and verified.verified_price.units == 150
+      and verified.lookup and verified.lookup.metadata == 'not classified as a commodity'
       and verified.verification.requests[1] and verified.verification.requests[1].key == 'key 249424/45/0/0'
       and verified.verification_result == 'complete search saved' and h.latest(rose_key, 'faction') == 500)
     server:ticks(105)
