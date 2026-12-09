@@ -81,6 +81,7 @@ key. The row counts describe individual auctions.
 | 16:04:51 | Build 3, final retry and independent verification | 409,957 | 314,127 | 95,830 | 38 | 27,169 |
 | 16:40:45 | Build 4, per-phase and verification detail | 404,030 | 348,630 | 55,400 | 87 | 30,869 |
 | 17:08:05 | Unmodified stock 0.10.0.1 | Unknown | Unknown | Unknown | 137 | Unknown |
+| 17:24:23 | Build 4 after restoring it, summary only | 389,671 | 352,895 | 36,776 | 132 | 31,735 |
 
 All 137 stock market writes appeared in the same second at 17:09:18. A further 4,816 history
 entries received a fresh timestamp with a Today price and no current market price. The
@@ -127,14 +128,18 @@ incomplete rows still lack that version information on this path.
 - **Magenta Dye, ID 249430.** A Build 4 tooltip after the stock control showed Horde Value
   1g 23s aged 1h and a lower Today price. The saved Horde Value was 1g 22s 98c at 16:17:44
   and survived both Full scans without a refresh. The stock scan lowered the saved Today
-  price from 1g 22s 85c to 1g 20s 79c. The newer Today shown in the screenshot had yet to
-  reach the saved file examined here. The earlier Build 4 run logged five incomplete
-  listings and withheld Magenta Dye. It made no independent verification attempt for this
-  ID. Its raw capture had 276 complete listings with 1,641 units and five incomplete rows
+  price from 1g 22s 85c to 1g 20s 79c. The 17:24 Build 4 scan lowered Today to 1g 19s 49c
+  and withheld Value because two listings remained incomplete. The earlier 16:40 run had
+  five incomplete listings. Neither attempted independent verification for this item.
+  The 16:40 raw capture had 276 complete listings with 1,641 units and five incomplete rows
   reporting 27 units. The complete rows give 1g 22s 96c, and including the raw incomplete
   prices gives the same estimate. Even if the 27-unit upper bound were independently
   verified, arbitrary prices for those units give an interval of 1g 22s 94c to 1g 22s 96c.
-  This snapshot lacks the unique-price guarantee found for Rosecap.
+  This snapshot lacks the unique-price guarantee found for Rosecap. A subsequent manual
+  Horde Full search for Magenta Dye returned 110 price levels and 2,378 units. Of the
+  cheapest units, four cost 1g 20s 60c and the next 263 cost 1g 20s 70c. The 60th unit
+  determines the Value of 1g 20s 70c. The database confirmed that price and unit count
+  at 17:34:47, with Today still at 1g 19s 49c.
 - **Magenta Dye at Blackwater.** Its 2g 58s Value came from a complete scan at 13:32:34.
   That scan was on the previous local calendar day relative to the screenshot, and the
   database has no current-day Blackwater low for the item. This explains the Blackwater
@@ -168,8 +173,12 @@ Build 3 had two attempts out of 154 eligible in one run and two out of 108 in th
 16:04 run, both yielding zero verified prices. Build 4 attempted six of 157 eligible.
 All six ended without a matching response, with zero incomplete-page and zero invalid-tier
 outcomes. The attempted IDs were 765, 6149, 8831, 15412, 15416, and 248692. Rosecap was
-outside those attempts. The log lacks the event and throttle detail needed to distinguish
-a dropped query, late reply, or reply shape the listener could not match. The item-keyed
+outside those attempts. The 17:24 Build 4 run attempted six of 97 eligible and again
+ended with six requests without a matching response and zero verified writes. Greater
+Mana Potion (6149) was attempted in both runs. The 17:24 log records 12.615 seconds for the
+initial read, 30.004 for timed retries, and 1.083 for the final pass. The log lacks the
+event and throttle detail needed to distinguish a dropped query, late reply, or reply
+shape the listener could not match. The item-keyed
 result event support is tested, and its usefulness during a live Full scan remains unknown.
 
 Build 4 passed 1,831 checks in each look, the Lua 5.1 syntax check, and lint with zero
