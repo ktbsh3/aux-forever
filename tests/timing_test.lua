@@ -2160,6 +2160,7 @@ return function(env)
       if id == other and i == 2 then return nil end
       return get_tier(id, i)
     end
+    server.commodity_search_key_event = true
     start(true)
     env.fire('REPLICATE_ITEM_LIST_UPDATE')
     check('Full scan finishes its independent verification requests', server:wait(function() return not scan.is_scanning() end, 450))
@@ -2169,6 +2170,7 @@ return function(env)
       verification.verified == 1 and verification.results[rose_key] == 'verified' and latest == 650 and units == 150)
     check('Full scan does not price incomplete commodity responses or guess a gear suffix',
       verification.verification_attempts == 2 and verification.verification_candidates == 2
+      and verification.verification_failures.invalid == 1 and verification.verification_failures.no_response == 0
       and h.latest(other .. ':0', 'faction') == nil and h.latest(gear .. ':0', 'faction') == nil)
     G.C_AuctionHouse.GetCommoditySearchResultInfo = get_tier
     start()

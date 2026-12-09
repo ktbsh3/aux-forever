@@ -219,7 +219,11 @@ return function(env)
       later(function()
         results[rk] = sorted(id, key.itemSuffix ~= 0 and key.itemSuffix or nil)
         if server.items[id].commodity then
-          env.fire('COMMODITY_SEARCH_RESULTS_UPDATED', id)
+          if server.commodity_search_key_event then
+            env.fire('AUCTION_HOUSE_NEW_RESULTS_RECEIVED', key)
+          else
+            env.fire('COMMODITY_SEARCH_RESULTS_UPDATED', id)
+          end
         else
           env.fire('ITEM_SEARCH_RESULTS_UPDATED', key, nil)
         end

@@ -30,6 +30,7 @@ M.PRIORITY_USER = 3       -- explicit Search, Post, Auctions, Buy refresh (defau
 local TIMEOUT = 20
 local COMMODITY_VERIFY_LIMIT = 40
 local COMMODITY_VERIFY_SECONDS = 30
+local COMMODITY_VERIFY_REQUEST_SECONDS = 5
 
 local state
 local previous_requests = {}
@@ -188,6 +189,15 @@ function M.full_scan_report(item_id, key)
         tinsert(lines, format('Commodity searches: %d verified prices saved from %d attempts (%d eligible).',
             log.verified or 0, log.verification_attempts, log.verification_candidates))
     end
+    if log.verification_failures then
+        local failures = log.verification_failures
+        tinsert(lines, format('Verification failures: %d without a matching response, %d incomplete, %d with invalid tiers or totals.',
+            failures.no_response, failures.incomplete, failures.invalid))
+    end
+    if log.reading_seconds then
+        tinsert(lines, format('Reading took %s initially, %s in timed retries, and %s on the final pass.',
+            format_seconds(log.reading_seconds), format_seconds(log.retry_seconds or 0), format_seconds(log.final_retry_seconds or 0)))
+    end
     if log.unread > 0 then
         tinsert(lines, 'Unread: ' .. unread_summary(log.unread_reasons) .. '.')
         if log.unidentified > 0 then
@@ -208,6 +218,8 @@ function M.full_scan_report(item_id, key)
             or 'No market price recorded for this item version in this scan.'
         tinsert(lines, format('Item %d (%s): %s', item_id, key, detail))
         if pending then tinsert(lines, 'Unread for this item ID: ' .. unread_summary(pending) .. '.') end
+        local attempt = log.verification_results and log.verification_results[item_id]
+        if attempt then tinsert(lines, 'Commodity verification: ' .. attempt .. '.') end
     end
     return lines
 end
@@ -522,7 +534,7 @@ function request(send, events, match, cached, deadline)
         end
         timing_add('throttle', GetTime() - t_throttle)
         local t_answer = GetTime()
-        local timeout = deadline and min(TIMEOUT, deadline - t_answer) or TIMEOUT
+        local timeout = deadline and min(COMMODITY_VERIFY_REQUEST_SECONDS, deadline - t_answer) or TIMEOUT
         if timeout <= 0 then return false end
         local dropped
         local drop_id = aux.event_listener('AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED', function()
@@ -719,8 +731,16 @@ end
 -- nil means the first request failed. False means some results arrived but a page is missing.
 local function request_commodity_results(item_key, cached, deadline)
     local item_id = item_key.itemID
-    local function match(id) return id == item_id end
     local events = {'COMMODITY_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_ADDED'}
+    if deadline then
+        tinsert(events, 'AUCTION_HOUSE_NEW_RESULTS_RECEIVED')
+    end
+    local function match(result)
+        if result == item_id then return true end
+        -- The item-keyed event can acknowledge an unchanged result without an update event.
+        return deadline and type(result) == 'table' and same_item_key(result, item_key)
+            and C_AuctionHouse.HasFullCommoditySearchResults(item_id)
+    end
     if not request(function() C_AuctionHouse.SendSearchQuery(item_key, SEARCH_SORTS, true) end, events, match, cached, deadline) then
         return nil
     end
@@ -1052,6 +1072,9 @@ local function verify_commodity_prices(candidates, scan_state, log)
     local deadline = GetTime() + COMMODITY_VERIFY_SECONDS
     local limit = min(#candidates, COMMODITY_VERIFY_LIMIT)
     log.verification_attempts, log.verification_candidates, log.verified = 0, #candidates, 0
+    log.verification_results = {}
+    local failures = {no_response = 0, incomplete = 0, invalid = 0}
+    log.verification_failures = failures
     for i = 1, limit do
         if GetTime() >= deadline or is_throttled() then break end
         do (scan_state.params.on_verify or pass)(i, limit) end
@@ -1061,7 +1084,14 @@ local function verify_commodity_prices(candidates, scan_state, log)
         last_read = item_key
         log.verification_attempts = i
         -- Require a fresh response and all its tiers. This pass never writes values from replication.
-        if request_commodity_results(item_key, nil, deadline) then
+        local complete = request_commodity_results(item_key, nil, deadline)
+        if complete == nil then
+            failures.no_response = failures.no_response + 1
+            log.verification_results[id] = 'no matching response before the request stopped'
+        elseif not complete then
+            failures.incomplete = failures.incomplete + 1
+            log.verification_results[id] = 'some result pages were missing'
+        else
             local flat = {}
             local valid, units = true, 0
             for index = 1, C_AuctionHouse.GetNumCommoditySearchResults(id) do
@@ -1086,6 +1116,10 @@ local function verify_commodity_prices(candidates, scan_state, log)
                 log.saved = log.saved + 1
                 if log.results[key] == 'partial' then log.partial = log.partial - 1 end
                 log.results[key] = 'verified'
+                log.verification_results[id] = 'complete search saved'
+            else
+                failures.invalid = failures.invalid + 1
+                log.verification_results[id] = 'missing or invalid price tiers, or a quantity mismatch'
             end
         end
     end
@@ -1215,6 +1249,7 @@ function replicate()
     on_progress(log.read, count)
     check_aborted(scan_state)
     result.full.reading = GetTime() - t_reading
+    log.reading_seconds = result.full.reading
     -- items the client had not cached yet
     log.phase = 'retrying unread auctions'
     if raw_dump then raw_dump.mark('retry', count) end
@@ -1242,6 +1277,8 @@ function replicate()
         on_progress(log.read, count)
         check_aborted(scan_state)
     end
+    local final_retry_started = GetTime()
+    log.retry_seconds = final_retry_started - t1
     if #waiting > 0 then
         if raw_dump then raw_dump.mark('final_retry', count) end
         for i, index in ipairs(waiting) do
@@ -1258,6 +1295,7 @@ function replicate()
         check_aborted(scan_state)
     end
     result.full.items = GetTime() - t1
+    log.final_retry_seconds = result.full.items - log.retry_seconds
     result.full.recorded = log.read
     -- An item with unread auctions has no complete market view.
     log.phase = 'saving prices'
