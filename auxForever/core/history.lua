@@ -535,7 +535,7 @@ function M.record_view(item_key, flat, house)
 	write_record(item_key, record, house)
 	local mins = today_min_table(house)
 	mins[item_key] = record.low
-	return true
+	return true, market, units, record.seen
 end
 
 -- A complete view from auction records (one item's search results). views (0.8), when given, keeps
@@ -573,7 +573,7 @@ end
 -- the view kept for a price key in a scan's views (see record_view_of)
 function M.write_view(views, key, market)
 	if views and views[key] then
-		record_view(key, views[key], market)
+		return record_view(key, views[key], market)
 	end
 end
 

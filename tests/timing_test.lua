@@ -2191,6 +2191,121 @@ return function(env)
     server:restore()
   end)
 
+  try('Rosecap trace captures verification and the manual Full search', function()
+    local a, h, scan, search = module('aux'), module('aux.core.history'), module('aux.core.scan'), module('aux.tabs.search')
+    local server = new_server(env)
+    local rose, other = 249424, 997043
+    local rose_key, other_key = rose .. ':0', other .. ':0'
+    server.items[rose] = {name = 'Rosecap', commodity = true}
+    server.items[other] = {name = 'Trace Test Cloth', commodity = true}
+    server.listings[rose] = {{price = 650, quantity = 50}, {price = 750, quantity = 100}}
+    server.listings[other] = {{price = 900, quantity = 5}}
+    server:install()
+    local C = G.C_AuctionHouse
+    local data = a.faction_data
+    local previous_log, previous_trace = data.full_scan_log, data.rosecap_trace
+    local previous_cooldown, previous_scan, previous_full = a.account_data.replicate_time, data.last_full_scan, a.account_data.full_search
+    local previous_rose, previous_other = data.history[rose_key], data.history[other_key]
+    server:ticks(1)
+    local listeners_before = a.listener_count()
+    local rows = {{rose, true}, {rose, false}, {other, true}, {other, true}, {other, false}}
+    rawset(C, 'ReplicateItems', function() end)
+    rawset(C, 'GetNumReplicateItems', function() return #rows end)
+    rawset(C, 'GetReplicateItemInfo', function(index)
+      local row = rows[index + 1]
+      return 'Trace Test', 1, 10, 1, true, 1, nil, 0, 0, 3000, 0, false, nil, 'Seller', nil, 0, row[1], row[2]
+    end)
+    rawset(C, 'GetReplicateItemLink', function(index) return server:link(rows[index + 1][1]) end)
+    rawset(G, 'C_Timer', {After = function(seconds, f) server:after(seconds, f) end})
+    local chat = {}
+    rawset(G.DEFAULT_CHAT_FRAME, 'AddMessage', function(_, line) chat[#chat + 1] = line end)
+    h.record_view(rose_key, {300, 10}, 'faction')
+    local function start(verify)
+      scan.start{type = 'list', get_all = true, quiet = true, verify_commodities = verify,
+        queries = {{blizzard_query = {}}}}
+      env.fire('REPLICATE_ITEM_LIST_UPDATE')
+    end
+    G.SlashCmdList.AUX('debug scan rosecap arm')
+    start(false)
+    scan.abort()
+    check('an automatic Full scan leaves the Rosecap trace armed', data.rosecap_trace == previous_trace)
+
+    local send = C.SendSearchQuery
+    local rose_sends = 0
+    local send_order = {}
+    rawset(C, 'SendSearchQuery', function(key, ...)
+      send_order[#send_order + 1] = key.itemID
+      if key.itemID == rose and rose_sends < 2 then
+        rose_sends = rose_sends + 1
+        if rose_sends == 1 then
+          env.fire('AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED')
+          return
+        end
+        env.fire('COMMODITY_SEARCH_RESULTS_RECEIVED', rose)
+        env.fire('AUCTION_HOUSE_NEW_RESULTS_RECEIVED', {itemID = rose, itemLevel = 42})
+        server.delay = 7
+        send(key, ...)
+        server.delay = 1
+        return
+      end
+      return send(key, ...)
+    end)
+    start(true)
+    check('the armed Full scan finishes with delayed Rosecap verification', server:wait(function() return not scan.is_scanning() end, 450))
+    local trace = data.rosecap_trace
+    local phase = trace and trace.verification
+    local first, second = phase and phase.requests[1], phase and phase.requests[2]
+    check('Rosecap verification moves ahead of a better ranked commodity without bypassing the gate',
+      trace and trace.previous_rank == 2 and send_order[1] == rose and send_order[2] == rose and send_order[3] == other)
+    check('the trace records the real request key, readiness, and the drop before the retry',
+      first and first.sent and first.ready_at_send and first.key == 'key 249424/0/0/0'
+      and first.outcome == 'dropped' and first.events[1] and first.events[1].event == 'AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED')
+    check('the trace records receipts and a mismatched key without accepting either event',
+      second and second.outcome == 'no matching response'
+      and second.events[1] and second.events[1].event == 'COMMODITY_SEARCH_RESULTS_RECEIVED' and not second.events[1].matched
+      and second.events[2] and second.events[2].payload == 'key 249424/42/nil/nil' and not second.events[2].matched)
+    server:ticks(20)
+    local late = second and second.events[3]
+    check('the trace captures the late response, completion flag and totals after the original request stopped',
+      late and late.event == 'COMMODITY_SEARCH_RESULTS_UPDATED' and late.matched and late.after_wait
+      and late.at - second.sent >= 7 and late.snapshot.full and late.snapshot.tiers == 2 and late.snapshot.units == 150)
+    check('the late diagnostic event does not update the market price', h.latest(rose_key, 'faction') == 300
+      and data.full_scan_log.verification_failures.no_response == 1)
+    server:ticks(105)
+    check('the verification trace removes its temporary listeners', phase and phase.observed_until and a.listener_count() == listeners_before)
+
+    aux.set_tab(1)
+    search.frame:Show()
+    search.update_mode(search.NORMAL_MODE)
+    search.full_button:Click()
+    search.search_box:SetText('Rosecap/exact')
+    search.execute(nil, false)
+    check('the manual Full Rosecap comparison finishes', server:wait(function() return not scan.is_scanning() end, 100))
+    local comparison = trace and trace.comparison
+    check('the manual Full search trace records its own request and saved quote with total units',
+      comparison and comparison.outcome == 'completed' and comparison.pages == 'complete'
+      and comparison.requests[1] and comparison.requests[1].outcome == 'COMMODITY_SEARCH_RESULTS_UPDATED'
+      and comparison.saved and comparison.saved.price == 650 and comparison.saved.units == 150)
+    G.SlashCmdList.AUX('debug scan rosecap show')
+    local report = table.concat(chat, ' ')
+    check('the chat report shows the verification and comparison results', report:find('after wait', 1, true)
+      and report:find('Manual Full search saved 650 copper from 150 units', 1, true))
+    server:ticks(105)
+    search.frame:Hide()
+    scan.abort()
+    data.rosecap_trace, data.full_scan_log = previous_trace, previous_log
+    data.history[rose_key], data.history[other_key] = previous_rose, previous_other
+    a.account_data.items[rose], a.account_data.items[other] = nil, nil
+    a.account_data.item_ids.rosecap, a.account_data.item_ids['trace test cloth'] = nil, nil
+    a.account_data.replicate_time, data.last_full_scan, a.account_data.full_search = previous_cooldown, previous_scan, previous_full
+    rawset(G, 'C_Timer', nil)
+    rawset(G.DEFAULT_CHAT_FRAME, 'AddMessage', nil)
+    for _, api in ipairs{'ReplicateItems', 'GetNumReplicateItems', 'GetReplicateItemInfo', 'GetReplicateItemLink', 'SendSearchQuery'} do
+      rawset(C, api, nil)
+    end
+    server:restore()
+  end)
+
   try('Blackwater: Sniper searches local listings for faction resale', function()
     local a, h, sniper = module('aux'), module('aux.core.history'), module('aux.tabs.sniper')
     local server = new_server(env)

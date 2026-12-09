@@ -165,6 +165,7 @@ every unresolved listing that could belong to that version.
 | 2 | `b8330c8` | Added an opt-in, lossless replication capture. Showed which fields stayed stable when rows became complete and which fields were missing on unresolved rows. |
 | 3 | `27d0a48` | Deduplicated metadata requests by item ID, added a final all-pending read, and attempted independent, complete commodity searches during manual Full scan. The final pass recovered 15,556 rows in one run and only 1,984 in the later Build 4 run. |
 | 4 | `756dfff` | Added the item-keyed result event alongside commodity updates, a five-second verification response wait within the 30-second budget, per-item verification outcomes, and phase timings. The alternate event worked in the fake server test. The live scan still recovered zero verified prices. |
+| 5 | `forever-0.10.0.1-blackwater.5` | Adds a one-shot trace that gives eligible Rosecap the first verification attempt, records the query and its events, and captures an ordinary manual Full Rosecap search at the same auction house. Live test pending. |
 
 Commodity verification ranks eligible items by readable buyout rows and attempts at most
 40 within a 30-second window. A write requires a matching response, all pages, valid
@@ -185,6 +186,22 @@ Build 4 passed 1,831 checks in each look, the Lua 5.1 syntax check, and lint wit
 unknown globals. [tests/timing_test.lua](../../tests/timing_test.lua) covers acceptance
 through the item-keyed event, rejection of invalid tiers, and retaining the gear suffix
 gate. The simulated server does not reproduce the live absence of matching replies.
+
+The Build 5 test deliberately drops the first Rosecap send and delays the reply to its
+retry by seven seconds. The trace shows the dropped send, a receipt event, a mismatched
+item key, and the complete reply after the five-second wait. The late result leaves the
+earlier price intact. The normal manual Full search then saves 650 copper from 150 units
+in the test. The trace records `COMMODITY_SEARCH_RESULTS_RECEIVED` without using it to
+approve a price. Blizzard's Forever API documentation lists the event and shows that
+the throttle events carry no request ID **[Code]**. Their timing relative to a send is
+evidence. The trace cannot identify which request a throttle event belongs to.
+[Forever AuctionHouseDocumentation.lua](https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/AuctionHouseDocumentation.lua)
+
+Build 5 passed 1,842 checks in both looks, the Lua 5.1 syntax check, and lint with zero
+unknown globals. A 400-session run at 250 steps per session passed 6,357 checks with
+zero errors. Stopping the observer when verification ended made the late-reply check
+fail in an isolated copy. The packaged build includes both addons and has the same
+64 files as Build 4.
 
 ## Controlled comparison
 
@@ -212,7 +229,16 @@ client response, timing, item data availability, or auction population.
 
 ## Capturing another run
 
-- With Build 4, open the target auction house and run `/aux debug scan raw arm` before
+- With Build 5, use the [current in-game checklist](../../TESTING.md) to trace
+  verification and the manual Full search for Rosecap during one auction house visit.
+  The trace records verification eligibility, actual query keys, throttle readiness and
+  first events of each observed type and match state. It keeps observing for ten seconds
+  after each search ends or until the auction house closes. Result snapshots record the
+  page-completeness flag, number of tiers and game-reported unit count. The saved
+  manual result also records the written price, units, and timestamp. Use
+  `/aux debug scan rosecap show` for the Rosecap lines. The main addon's SavedVariables
+  keep the per-attempt details under the market's `rosecap_trace` after reload.
+- For a raw replication capture, run `/aux debug scan raw arm` before
   clicking **Full scan**. It arms one capture and replaces the previous dump when that scan
   starts. After completion, use `/aux debug scan` for the summary, and
   `/aux debug scan 249424` or `/aux debug scan 1206` for item results. Reload or log out to
@@ -234,12 +260,12 @@ client response, timing, item data availability, or auction population.
 
 ## Next discriminating checks
 
-1. Trace the independent commodity queries around the end of a manual Full scan. Record
-   the actual send, throttle readiness and drops, event names and payload shape, their
-   relation to the requested item key, timestamps, page-completeness flag, and tier totals.
-   Compare a known single-item search for Rosecap, Moss Agate, or Magenta Dye in the
-   same session.
-   Keep the trace diagnostic until it identifies a response that can be validated.
+1. Run Build 5 at the Horde auction house. Compare Rosecap's verification key, throttle
+   outcomes, response events and reported tier totals with the ordinary Full search.
+   Record whether verification sent the key and if a matching response arrived before
+   the cutoff, after the cutoff, or during neither observation window. If Rosecap has
+   no unread listings or the client cannot classify it as a commodity, keep the manual
+   result as a control and record why verification skipped it.
 2. Test whether a small set of still-incomplete replication rows exposes a usable link or
    version through a separate lookup, and whether an independent result establishes their
    quantity bounds. Record the returned fields as evidence before using them to authorize

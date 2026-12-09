@@ -8,7 +8,29 @@ saved is exported in `docs/test-results/test-page-results.md`.
 
 If BugSack shows an error at any point, copy its full text into that step's note.
 
-## Current build · Blackwater local fork (2026-12-06)
+## Current build · Blackwater Build 5 (2026-12-08)
+
+Use `build/auxForever-blackwater-0.10.0.1-build5.zip`. Extract it into `Interface\AddOns`.
+Use `/reload` over Build 4. Fully restart WoW if this is the first install of either addon in
+the zip.
+
+1. Open the Horde auction house and check that the aux footer says **Horde**.
+2. Type `/aux debug scan rosecap arm` in chat. Look for **Rosecap trace armed for the next
+   manual Full scan**.
+3. Click **Full scan** in aux's top bar. After **Full scan complete** appears in chat, keep
+   the auction house open and wait ten more seconds for late replies.
+4. Open **Search**, click **Full**, type `Rosecap/exact` in the search box, and click
+   **Search**. Wait for the search to finish.
+5. Type `/aux debug scan rosecap show`. Capture the chat from **Rosecap trace** through
+   **Manual Full search**. Include any lines saying **after wait** or **Manual Full search
+   saved**.
+6. Type `/reload`, then type `/aux debug scan rosecap show` again. Confirm the same
+   trace and manual search result are still present.
+
+For a separate raw replication capture, use `/aux debug scan raw arm` before step 3.
+The Rosecap trace works independently of the raw capture.
+
+## Blackwater local fork (2026-12-06)
 
 Use `build/auxForever-blackwater.zip`. Extract it into `Interface\AddOns` and type `/reload`
 if `0.10.0.1` is already installed. An install that adds files needs a full game restart.

@@ -157,6 +157,8 @@ return function(env)
 
   function server:ticks(n) for _ = 1, n do env.tick() end end
 
+  function server:after(seconds, f) later(f, seconds) end
+
   function server:install()
     local C = G.C_AuctionHouse
     -- item data

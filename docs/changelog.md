@@ -6,6 +6,13 @@ CurseForge file's changelog box.
 A change that comes from a player's feedback credits them by in-game name at the end of its line:
 "(suggested by Darkhorse)" or "(reported by Darkhorse)". Who to credit is in `docs/feedback.md`.
 
+## Blackwater Build 5 (2026-12-08, local diagnostic)
+
+- Added an opt-in Rosecap trace for manual Full scans. Eligible Rosecap moves to the first
+  verification attempt. The trace records the request, throttle signals, and early and late
+  replies, then captures the price and quantity from an ordinary Full Rosecap search.
+- `/reload` is enough over Build 4. The zip includes the optional raw scan capture addon.
+
 ## Blackwater tooltips (2026-12-07)
 
 - Item tooltips now show both Blackwater and faction prices everywhere when auction-price lines

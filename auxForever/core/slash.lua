@@ -73,6 +73,8 @@ function SlashCmdList.AUX(command)
         end
     elseif arguments[1] == 'debug' and arguments[2] == 'scan' and arguments[3] == 'raw' then
         scan.raw_scan_command(strmatch(command, '^%s*debug%s+scan%s+raw%s*(.-)%s*$'))
+    elseif arguments[1] == 'debug' and arguments[2] == 'scan' and arguments[3] == 'rosecap' and arguments[4] then
+        scan.rosecap_scan_command(strmatch(command, '^%s*debug%s+scan%s+rosecap%s*(.-)%s*$'))
     elseif arguments[1] == 'debug' and arguments[2] == 'scan' then
         local target = strmatch(command, '^%s*debug%s+scan%s*(.-)%s*$')
         local item_id, key
@@ -334,6 +336,7 @@ function SlashCmdList.AUX(command)
 		aux.print('- debug list (times the item list of the whole auction house)')
 		aux.print('- debug scan [item] (Full scan price diagnostics)')
 		aux.print('- debug scan raw arm (capture the entire next Full scan)')
+		aux.print('- debug scan rosecap arm (trace Rosecap on the next manual Full scan)')
 		aux.print('- memory (how much memory aux uses)')
 		aux.print('- price <item> (what aux has recorded for an item)')
         aux.print('- clear post')

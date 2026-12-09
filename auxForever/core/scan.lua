@@ -31,10 +31,13 @@ local TIMEOUT = 20
 local COMMODITY_VERIFY_LIMIT = 40
 local COMMODITY_VERIFY_SECONDS = 30
 local COMMODITY_VERIFY_REQUEST_SECONDS = 5
+local ROSECAP = 249424
+local ROSECAP_FOLLOW_SECONDS = 10
 
 local state
 local previous_requests = {}
 local raw_scan_armed
+local rosecap_armed, rosecap_visit, trace_phase
 
 -- auxForever: search timing log (/aux debug). While it is on, each search records where its time
 -- goes and prints a summary when it ends, so slow searches can be measured instead of guessed.
@@ -51,6 +54,181 @@ local function format_seconds(seconds)
         return format('%dm %02ds', floor(seconds / 60), floor(seconds % 60))
     end
     return format('%.1fs', seconds)
+end
+
+local commodity_events = {'COMMODITY_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_ADDED'}
+local trace_events = {
+    'COMMODITY_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_ADDED',
+    'COMMODITY_SEARCH_RESULTS_RECEIVED',
+    'AUCTION_HOUSE_NEW_RESULTS_RECEIVED', 'ITEM_SEARCH_RESULTS_UPDATED', 'ITEM_SEARCH_RESULTS_ADDED',
+    'AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED', 'AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED',
+    'AUCTION_HOUSE_THROTTLED_MESSAGE_SENT', 'AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED',
+    'AUCTION_HOUSE_THROTTLED_SYSTEM_READY',
+}
+
+local function key_text(key)
+    if type(key) == 'number' then return 'number ' .. key end
+    if type(key) ~= 'table' then return type(key) end
+    local function field(name)
+        local value = key[name]
+        return type(value) == 'number' and tostring(value) or type(value)
+    end
+    return format('key %s/%s/%s/%s', field('itemID'), field('itemLevel'), field('itemSuffix'), field('battlePetSpeciesID'))
+end
+
+local function commodity_snapshot(id)
+    return {
+        full = C_AuctionHouse.HasFullCommoditySearchResults(id),
+        tiers = C_AuctionHouse.GetNumCommoditySearchResults(id),
+        units = C_AuctionHouse.GetCommoditySearchResultsQuantity(id),
+    }
+end
+
+local function stop_trace_phase(phase)
+    if trace_phase ~= phase then return end
+    for _, id in ipairs(phase.listeners) do aux.kill_listener(id) end
+    phase.log.observed_until = GetTime()
+    trace_phase = nil
+end
+
+local function start_trace_phase(log)
+    if trace_phase then stop_trace_phase(trace_phase) end
+    local phase = {log = log, listeners = {}, latest = {}}
+    trace_phase = phase
+    log.requests = {}
+    log.started = GetTime()
+    for _, event in ipairs(trace_events) do
+        local listener = aux.event_listener(event, function(...)
+            local payload = ...
+            local id = type(payload) == 'table' and payload.itemID or payload
+            -- Results carry an item ID or key. Throttle signals have no documented request ID.
+            -- Keep the most recent send for that ID, and the request in progress when it fired.
+            local req = type(id) == 'number' and phase.latest[id] or phase.current
+            if not req then return end
+            local t = GetTime()
+            local seconds = req.log.sent and t - req.log.sent or 0
+            local matched = req.accepts[event] and not not req.match(payload) or false
+            local after_wait = req.log.finished ~= nil
+            local relation = id == req.log.item_id and 'same ID' or type(id) == 'number' and 'different ID' or 'no ID'
+            local bucket = event .. ':' .. relation .. ':' .. type(payload) .. ':' .. tostring(matched) .. ':' .. tostring(after_wait)
+                .. ':' .. tostring(seconds >= COMMODITY_VERIFY_REQUEST_SECONDS) .. ':' .. tostring(req.log.sent ~= nil)
+            if req.seen[bucket] then return end
+            req.seen[bucket] = true
+            local arg_types = {type(payload)}
+            for i = 2, min(4, select('#', ...)) do
+                arg_types[#arg_types + 1] = type(select(i, ...))
+            end
+            tinsert(req.log.events, {
+                event = event, at = t, payload = key_text(payload), types = table.concat(arg_types, '/'),
+                arguments = select('#', ...), matched = matched, after_wait = after_wait, before_send = not req.log.sent,
+                current = phase.current and phase.current.log.order,
+                snapshot = not event:find('THROTTLED', 1, true) and commodity_snapshot(req.log.item_id) or nil,
+            })
+        end)
+        tinsert(phase.listeners, listener)
+    end
+    return phase
+end
+
+local function trace_attempt(context, events, match)
+    local phase, item_key = context.phase, context.item_key
+    local row = {operation = context.operation, key = key_text(item_key), item_id = item_key.itemID,
+        wait_started = GetTime(), ready_before_wait = C_AuctionHouse.IsThrottledMessageSystemReady(), events = {},
+        order = #phase.log.requests + 1}
+    tinsert(phase.log.requests, row)
+    local accepting = {}
+    for _, event in ipairs(events) do accepting[event] = true end
+    local req = {log = row, accepts = accepting, match = match, seen = {}}
+    phase.current = req
+    return req
+end
+
+local function finish_trace_request(trace, outcome)
+    if trace then
+        trace.log.finished, trace.log.outcome = GetTime(), outcome
+    end
+end
+
+local function finish_trace_scan(scan_state, outcome)
+    local phase = scan_state.trace_phase
+    if not phase or phase.log.outcome then return end
+    phase.log.outcome = outcome
+    if outcome == 'stopped' or outcome == 'error' then
+        stop_trace_phase(phase)
+    else
+        C_Timer.After(ROSECAP_FOLLOW_SECONDS, function() stop_trace_phase(phase) end)
+    end
+end
+
+local function start_rosecap_comparison(scan_state)
+    local trace = rosecap_visit and rosecap_visit.trace
+    if scan_state.params.rosecap_comparison and trace and not trace.comparison
+       and scan_state.market == trace.market and aux.market_visit() == rosecap_visit.visit then
+        trace.comparison = {started_at = time()}
+        scan_state.trace_phase = start_trace_phase(trace.comparison)
+        scan_state.trace_comparison = trace.comparison
+    end
+end
+
+local function trace_report(phase, title)
+    aux.print(format('%s (%s), %d request attempts.',
+        title, phase.outcome or 'running', #phase.requests))
+    for _, req in ipairs(phase.requests) do
+        if req.item_id == ROSECAP then
+            local wait = (req.sent or req.finished or GetTime()) - req.wait_started
+            aux.print(format('Rosecap %s %s, waited %.3fs for readiness (%s initially, %s at send), %s.',
+                req.operation, req.key, wait, tostring(req.ready_before_wait), tostring(req.ready_at_send), req.outcome or 'waiting'))
+            for _, reply in ipairs(req.events) do
+                local status = reply.snapshot and format(', full %s, %s tiers, %s units',
+                    tostring(reply.snapshot.full), tostring(reply.snapshot.tiers), tostring(reply.snapshot.units)) or ''
+                local anchor = reply.before_send and req.wait_started or req.sent
+                local context = reply.before_send and ', before send' or reply.after_wait and ', after wait' or ''
+                aux.print(format('+%.3fs %s (%s, %s args), %s%s%s.', reply.at - anchor, reply.event, reply.payload,
+                    tostring(reply.arguments), reply.matched and 'matched predicate' or 'unmatched', context, status))
+            end
+        end
+    end
+end
+
+local function report_commodity_snapshot(label, snapshot)
+    if snapshot then
+        aux.print(format('%s, full %s, %s tiers, %s units reported.',
+            label, tostring(snapshot.full), tostring(snapshot.tiers), tostring(snapshot.units)))
+    end
+end
+
+function M.rosecap_scan_command(action)
+    if action == 'arm' then
+        rosecap_armed = true
+        aux.print('Rosecap trace armed for the next manual Full scan.')
+    elseif action == 'show' then
+        local faction = aux.market_data('faction').rosecap_trace
+        local blackwater = aux.market_data('blackwater').rosecap_trace
+        local trace = blackwater and (not faction or blackwater.started_at > faction.started_at) and blackwater or faction
+        if not trace then
+            aux.print('No Rosecap trace recorded. Use /aux debug scan rosecap arm before clicking Full scan.')
+            return
+        end
+        aux.print(format('Rosecap trace (%s, %s). %s', trace.market == 'blackwater' and 'Blackwater' or aux.faction_label(),
+            date('%Y-%m-%d %H:%M:%S', trace.started_at), trace.eligibility or 'Checking the Full scan results.'))
+        if trace.verification then trace_report(trace.verification, 'Full scan verification') end
+        if trace.verification_result then aux.print('Full scan decision: ' .. trace.verification_result .. '.') end
+        report_commodity_snapshot('After verification wait', trace.verification_snapshot)
+        if trace.validation then
+            aux.print(format('Verification read %s units from tiers. Tier validation %s.',
+                tostring(trace.validation.units_read), trace.validation.valid and 'passed' or 'failed'))
+        end
+        if trace.comparison then
+            trace_report(trace.comparison, 'Manual Full search')
+            report_commodity_snapshot('After manual search wait', trace.comparison.snapshot)
+            local saved = trace.comparison.saved
+            if saved then
+                aux.print(format('Manual Full search saved %s copper from %s units.', tostring(saved.price), tostring(saved.units)))
+            end
+        end
+    else
+        aux.print('Usage: /aux debug scan rosecap arm or /aux debug scan rosecap show')
+    end
 end
 
 -- the summary lines for a finished (or stopped) search
@@ -166,7 +344,11 @@ local function finish_full_scan_log(scan_state, outcome, message)
     if log then
         log.outcome, log.finished_at = outcome, time()
         if message then log.error = strsub(tostring(message), 1, 180) end
+        if scan_state.rosecap_trace and not scan_state.rosecap_trace.eligibility then
+            scan_state.rosecap_trace.eligibility = 'The Full scan ended before checking Rosecap eligibility (' .. outcome .. ').'
+        end
     end
+    finish_trace_scan(scan_state, outcome)
 end
 
 function M.full_scan_report(item_id, key)
@@ -255,6 +437,8 @@ local last_read
 function aux.event.CLOSE()
 	last_read = nil
 	abort()
+    if trace_phase then stop_trace_phase(trace_phase) end
+    rosecap_visit = nil
 end
 
 function M.is_scanning()
@@ -349,6 +533,7 @@ function M.start(params)
         end
         -- background scans (Sniper rounds, the Auctions tab's price check) set quiet: no chat lines
         timing = aux.account_data.debug_timing and not params.quiet and new_timing() or nil
+        start_rosecap_comparison(state)
         scan()
     end, function(message)
         -- an error stopped the scan: end it as if stopped, so nothing waits for it forever
@@ -413,6 +598,11 @@ function complete()
     local on_complete = state.params.on_complete
     local unread, quiet, result = state.unread, state.params.quiet, state.result or {}
     result.unread = unread
+    if state.trace_comparison then
+        local outcome = result.no_list and 'no item list' or result.partial_list and 'incomplete item list'
+            or unread and 'unread auction results' or 'completed'
+        finish_trace_scan(state, outcome)
+    end
     state = nil
     timing_finish()
     if not quiet then
@@ -520,12 +710,14 @@ end
 -- within a second but cached() reports results, those are used.
 local requests_sent = 0
 
-function request(send, events, match, cached, deadline)
+function request(send, events, match, cached, deadline, trace_context)
     for _ = 1, 3 do
         if deadline and GetTime() >= deadline then return false end
         requests_sent = requests_sent + 1
+        local trace = trace_context and trace_attempt(trace_context, events, match)
         local t_throttle = GetTime()
         if not wait_throttle(deadline) then
+            finish_trace_request(trace, 'throttle was not ready')
             timing_add('throttle', GetTime() - t_throttle)
             if deadline and GetTime() >= deadline then return false end
             state.result = state.result or {}
@@ -535,7 +727,10 @@ function request(send, events, match, cached, deadline)
         timing_add('throttle', GetTime() - t_throttle)
         local t_answer = GetTime()
         local timeout = deadline and min(COMMODITY_VERIFY_REQUEST_SECONDS, deadline - t_answer) or TIMEOUT
-        if timeout <= 0 then return false end
+        if timeout <= 0 then
+            finish_trace_request(trace, 'budget expired before sending')
+            return false
+        end
         local dropped
         local drop_id = aux.event_listener('AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED', function()
             dropped = true
@@ -550,6 +745,13 @@ function request(send, events, match, cached, deadline)
             state.listener_ids[signal_id] = true
         end
         local wait = listen(events, match, timeout)
+        if trace then
+            local phase = trace_context.phase
+            phase.latest[trace.log.item_id] = trace
+            trace.log.sent = GetTime()
+            trace.log.ready_at_send = C_AuctionHouse.IsThrottledMessageSystemReady()
+            trace.log.timeout = timeout
+        end
         send()
         local received = wait(timeout, function(elapsed)
             return dropped or (cached and elapsed > 1 and cached())
@@ -566,16 +768,19 @@ function request(send, events, match, cached, deadline)
             timing_add('signal')
         end
         if received then
+            finish_trace_request(trace, received)
             timing_add('event')
             return received
         elseif not dropped then
             local from_cache = cached and cached() or false
+            finish_trace_request(trace, from_cache and 'cache fallback' or 'no matching response')
             timing_add(from_cache and 'cached' or 'timeout')
             if from_cache and signalled then
                 timing_add('cached_signal')
             end
             return from_cache
         end
+        finish_trace_request(trace, 'dropped')
         timing_add('dropped')
     end
     return false
@@ -729,23 +934,23 @@ local function read_rows(count, get, make)
 end
 
 -- nil means the first request failed. False means some results arrived but a page is missing.
-local function request_commodity_results(item_key, cached, deadline)
+local function request_commodity_results(item_key, cached, deadline, phase)
     local item_id = item_key.itemID
-    local events = {'COMMODITY_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_ADDED'}
-    if deadline then
-        tinsert(events, 'AUCTION_HOUSE_NEW_RESULTS_RECEIVED')
-    end
+    local events = deadline and {commodity_events[1], commodity_events[2], 'AUCTION_HOUSE_NEW_RESULTS_RECEIVED'}
+        or commodity_events
     local function match(result)
         if result == item_id then return true end
         -- The item-keyed event can acknowledge an unchanged result without an update event.
         return deadline and type(result) == 'table' and same_item_key(result, item_key)
             and C_AuctionHouse.HasFullCommoditySearchResults(item_id)
     end
-    if not request(function() C_AuctionHouse.SendSearchQuery(item_key, SEARCH_SORTS, true) end, events, match, cached, deadline) then
+    local context = phase and {phase = phase, item_key = item_key, operation = 'SendSearchQuery'}
+    if not request(function() C_AuctionHouse.SendSearchQuery(item_key, SEARCH_SORTS, true) end, events, match, cached, deadline, context) then
         return nil
     end
+    if context then context.operation = 'RequestMoreCommoditySearchResults' end
     while not C_AuctionHouse.HasFullCommoditySearchResults(item_id) do
-        if not request(function() C_AuctionHouse.RequestMoreCommoditySearchResults(item_id) end, events, match, nil, deadline) then
+        if not request(function() C_AuctionHouse.RequestMoreCommoditySearchResults(item_id) end, events, match, nil, deadline, context) then
             return false
         end
     end
@@ -770,7 +975,12 @@ function search(item_key)
         local function cached()
             return C_AuctionHouse.HasFullCommoditySearchResults(item_id) or C_AuctionHouse.GetCommoditySearchResultsQuantity(item_id) > 0
         end
-        complete = request_commodity_results(item_key, cached)
+        local comparison = state.trace_comparison and item_id == ROSECAP
+        complete = request_commodity_results(item_key, cached, nil, comparison and state.trace_phase)
+        if comparison then
+            state.trace_comparison.snapshot = commodity_snapshot(item_id)
+            state.trace_comparison.pages = complete == nil and 'no response' or complete and 'complete' or 'incomplete'
+        end
         if complete == nil then
             note_unread()
             return
@@ -900,7 +1110,10 @@ function scan_item_keys(item_keys)
         if left[item_id] == 0 then
             for key in pairs(held[item_id] or empty) do
                 if not partial[item_id] then
-                    history.write_view(state.views, key, state.market)
+                    local saved, price, units, at = history.write_view(state.views, key, state.market)
+                    if saved and state.trace_comparison and item_id == ROSECAP then
+                        state.trace_comparison.saved = {price = price, units = units, at = at}
+                    end
                     if faction_views then
                         for _, on_view in ipairs(search_view_handlers) do on_view(key, faction_views[key]) end
                     end
@@ -1068,6 +1281,23 @@ local function commodity_verification_candidates(collector)
     return candidates
 end
 
+local function prioritize_rosecap(candidates, collector, trace)
+    if not collector.partial[ROSECAP] then
+        trace.eligibility = 'Rosecap had no identified unread listings.'
+        return
+    end
+    for i, candidate in ipairs(candidates) do
+        if candidate.key.itemID == ROSECAP then
+            trace.eligibility = 'Rosecap was eligible and moved to the first verification attempt.'
+            trace.previous_rank = i
+            tremove(candidates, i)
+            tinsert(candidates, 1, candidate)
+            return
+        end
+    end
+    trace.eligibility = 'Rosecap had unread listings. The client did not identify its key as a commodity.'
+end
+
 local function verify_commodity_prices(candidates, scan_state, log)
     local deadline = GetTime() + COMMODITY_VERIFY_SECONDS
     local limit = min(#candidates, COMMODITY_VERIFY_LIMIT)
@@ -1084,7 +1314,10 @@ local function verify_commodity_prices(candidates, scan_state, log)
         last_read = item_key
         log.verification_attempts = i
         -- Require a fresh response and all its tiers. This pass never writes values from replication.
-        local complete = request_commodity_results(item_key, nil, deadline)
+        local complete = request_commodity_results(item_key, nil, deadline, scan_state.trace_phase)
+        if scan_state.rosecap_trace and id == ROSECAP then
+            scan_state.rosecap_trace.verification_snapshot = commodity_snapshot(id)
+        end
         if complete == nil then
             failures.no_response = failures.no_response + 1
             log.verification_results[id] = 'no matching response before the request stopped'
@@ -1094,7 +1327,8 @@ local function verify_commodity_prices(candidates, scan_state, log)
         else
             local flat = {}
             local valid, units = true, 0
-            for index = 1, C_AuctionHouse.GetNumCommoditySearchResults(id) do
+            local tier_count = C_AuctionHouse.GetNumCommoditySearchResults(id)
+            for index = 1, tier_count do
                 local tier = C_AuctionHouse.GetCommoditySearchResultInfo(id, index)
                 if type(tier) ~= 'table' or tier.itemID ~= id
                    or type(tier.quantity) ~= 'number' or tier.quantity < 1 or tier.quantity >= math.huge
@@ -1110,7 +1344,11 @@ local function verify_commodity_prices(candidates, scan_state, log)
                 units = units + tier.quantity
             end
             local key = id .. ':0'
-            if valid and units > 0 and units == C_AuctionHouse.GetCommoditySearchResultsQuantity(id)
+            local reported_units = valid and units > 0 and C_AuctionHouse.GetCommoditySearchResultsQuantity(id)
+            if scan_state.rosecap_trace and id == ROSECAP then
+                scan_state.rosecap_trace.validation = {tiers = tier_count, units_read = units, reported_units = reported_units, valid = valid}
+            end
+            if valid and units > 0 and units == reported_units
                and history.record_view(key, flat, scan_state.market) then
                 log.verified = log.verified + 1
                 log.saved = log.saved + 1
@@ -1122,6 +1360,9 @@ local function verify_commodity_prices(candidates, scan_state, log)
                 log.verification_results[id] = 'missing or invalid price tiers, or a quantity mismatch'
             end
         end
+    end
+    if scan_state.rosecap_trace then
+        scan_state.rosecap_trace.verification_result = log.verification_results[ROSECAP]
     end
 end
 
@@ -1135,6 +1376,12 @@ function replicate()
         unread_reasons = {}, unread_by_item = {},
     }
     scan_state.full_scan_log, market_data.full_scan_log = log, log
+    if rosecap_armed and scan_state.params.verify_commodities then
+        rosecap_armed = nil
+        local trace = {market = scan_state.market, started_at = log.started_at}
+        market_data.rosecap_trace, scan_state.rosecap_trace = trace, trace
+        rosecap_visit = {trace = trace, visit = aux.market_visit()}
+    end
     if raw_scan_armed then
         raw_scan_armed = nil
         scan_state.raw_dump = _G.AuxForeverScanDump.start(scan_state.market)
@@ -1321,6 +1568,8 @@ function replicate()
         candidates = commodity_verification_candidates(collector)
         check_aborted(scan_state)
     end
+    local trace = scan_state.rosecap_trace
+    if trace then prioritize_rosecap(candidates or empty, collector, trace) end
     log.phase = 'saving prices'
     local at = GetTime()
     history.finish_collector(collector, #view_handlers > 0 and function(key, flat)
@@ -1336,6 +1585,10 @@ function replicate()
     if candidates then
         if raw_dump then raw_dump.mark('replication_finished', count) end
         log.phase = 'verifying commodities'
+        if trace then
+            trace.verification = {}
+            scan_state.trace_phase = start_trace_phase(trace.verification)
+        end
         verify_commodity_prices(candidates, scan_state, log)
         check_aborted(scan_state)
     end

@@ -738,6 +738,8 @@ function start_search(queries, continuation)
         sort_type = search.sort_type,
         queries = queries,
         fast = search.fast,
+        rosecap_comparison = not continuation and not search.fast and search.mode == NORMAL_MODE
+            and strlower(aux.trim(search.filter_string or '')) == 'rosecap/exact',
         open = search.open,
         alert_validator = search.alert_validator,
         on_scan_start = function()
